@@ -1,0 +1,358 @@
+# Token-Burn- / Quota-Erstprüfung (read-only)
+schema_version: 1
+id: token-burn-audit
+mode: read_only
+language: de
+
+intent: >
+  Lokale AI-Coding-Einstellungen und Gewohnheiten finden, die über Turns
+  hinweg wiederholten großen Kontext- und Cache-Read-Verbrauch verursachen
+  (Quota- / Rate-Limit-Druck).
+
+generic_scope: >
+  Dieser Check ist generisch fuer beliebige Nutzer und Maschinen, nicht auf
+  einen konkreten Bestand zugeschnitten. Keine Werte, Pfade oder Befunde aus
+  frueheren Laeufen oder der Entstehungsumgebung annehmen; jeder Befund
+  kommt aus den Live-Dateien und der installierten Version der geprueften
+  Maschine. Was ein Werkzeug nicht hergibt (keine Logs, keine Config),
+  wird als UNKNOWN oder N/A gemeldet, nichts annehmen.
+  Plattform - der Check laeuft unter Windows, Linux und macOS; `~` ist das
+  Home des Systems, auf dem der Agent laeuft. Unter WSL sind Tools der
+  Windows-Seite getrennte Installationen und nicht mitgeprueft; sie stehen
+  unter not_verified (eigener Lauf auf der Windows-Seite).
+
+hard_rules:
+  - no_config_edits
+  - no_billing_or_account_changes
+  - no_secrets_in_output
+  - no_invented_config_keys
+  - no_assumed_values_from_other_machines_or_runs
+  - no_finding_without_evidence
+  - no_recommendation_without_evidenced_finding
+  - prefer_live_files_and_official_docs
+  - use_tilde_paths_in_reports
+
+tools_to_consider:
+  - claude-code
+  - codex
+  - cursor
+  - github-copilot-chat
+  - gemini-cli
+  - grok
+  - kimi-code
+  - opencode
+  - continue
+  - aider
+
+heuristics:
+  auto_compact_before_pct_of_window:
+    warn_above: 0.80
+    target_near: 0.45
+  cache_read_share:
+    warn_below: 0.50   # Einbruch = Cache-Kollaps, bekannte Bug-Klasse (known_provider_incidents)
+  prefill_capped: true
+  parallelism_capped: true
+  expensive_effort_not_global_default: true
+  explicit_budget_if_supported: true
+
+inventory_controls:
+  - auto_compaction
+  - prefill_or_project_doc_caps
+  - parallelism_caps
+  - effort_or_thinking_defaults
+  - run_goal_or_session_budgets
+  - startup_mcp_plugins_skills
+  - tool_output_caps
+  - guardrail_keys_vs_installed_version   # je Tool: JEDER gesetzte Guardrail-/Env-Schluessel gegen Doku/Schema der installierten Version pruefen; entfernt oder umbenannt = DRIFT mit Versionsbeleg (Beispiel: CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION, entfernt in Claude Code v2.1.224, siehe known_provider_incidents)
+  - cache_read_ratio_and_misses
+  - idle_senders_loops_scheduled_tasks
+  - active_billing_path_env_override
+  - subagent_context_and_status_traffic   # Fork-/Hintergrund-Subagenten: erben sie die volle Historie, gibt es Status-Polls? (Claude: CLAUDE_CODE_FORK_SUBAGENT, agent_summary ~30s, #105981; Codex: fork_turns)
+  - subagent_model_effort_overrides   # Unteragenten koennen teurer sein als die Sitzung: Claude CLAUDE_CODE_SUBAGENT_MODEL / CLAUDE_CODE_SUBAGENT_EFFORT / CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL / Agent-Frontmatter model+effort / modelSettings; Grok [subagents.models]; Kimi [secondary_model]; Codex Subagent-Modelle
+  - advisory_vs_enforced_caps   # Ist der Deckel erzwungen oder nur eine Empfehlung ans Modell (z. B. workflowSizeGuideline)? Nur erzwungene Deckel zaehlen als OK
+  - autonomy_keyword_and_workflow_triggers   # Selbststart- Ausloeser: Ultracode-Schaltwort (Default an), workflowKeywordTriggerEnabled, skipWorkflowUsageWarning; Sitzungen mit solchen Eintritten zaehlen
+  - desktop_app_idle_consumption   # Verbraucht die Desktop-App auch ohne Auftrag (Prozesse, Memories/Hintergrund-Sampling)? Vgl. openai/codex#19662, #19732, #37445
+  - post_compaction_prefill_rebuild   # Was wird nach Compact oder Pause erneut gesendet (Skill-Texte seit 2.1.304, Cache-TTL, idleCompaction; vgl. #46829)
+  - installed_version_per_surface_vs_changelog   # Version JE Oberflaeche (CLI, VS-Code-Erweiterung, Desktop-App laufen auseinander) gegen die Aenderungsliste: dort behobene tokenrelevante Fehler als erledigt, aeltere Version als DRIFT
+  - startup_context_per_surface   # Startlast je Oberflaeche getrennt messen (Desktop-App deutlich groesser als CLI); Zahl der MCP-Server/Werkzeuge ueber /context, nicht ueber Anmeldedateien
+  - hook_output_context_per_call   # Hook-Zusatzkontext je Werkzeugaufruf summieren (kann je Tag Millionen Zeichen sein)
+  - stop_hook_block_cap   # Blockierende Stop-Hooks halten den Zug am Laufen (Claude: CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, Standard 8, 0 = keine Grenze)
+  - model_and_effort_mix_per_day   # Antworten und Tokens je Modell und Aufwand je Tag; teurere Modelle/1-Mio-Fenster als eigene Zeile
+
+measurement:
+  # Erst messen, dann deuten: eigene Logs vor Fremdberichten.
+  # Das Werkzeug deckt Codex ab. Fuer andere Tools native Signale und
+  # Inventar nutzen; ist Codex auf der Maschine nicht vorhanden, entfaellt
+  # dieser Block (im Report als N/A), die uebrigen Controls laufen normal.
+  # Aufruf mit python3 (Windows: python). Liest $CODEX_HOME, sonst
+  # ~/.codex; anderer Ordner per --codex-home.
+  tool: tools/measure_codex_burn.py
+  reads: [~/.codex/sessions, ~/.codex/archived_sessions, ~/.codex/config.toml, ~/.codex/logs_2.sqlite]
+  checks:
+    - tokens_per_call_day_trend_step   # letzte 3 Tage vs. Median davor, >20 % = Knick
+    - cache_read_share_step            # Cache-Anteil letzte 3 Tage vs. Median davor, Einbruch = Cache-Kollaps
+    - model_context_window_history     # Fenster waechst ohne eigene Config-Aenderung = Provider-Knick
+    - retry_poll_loop_share            # identische Tool-Kommandos >=3x je Session
+    - needs_follow_up_loop_turns       # Turns mit >=5 true Samples in logs_2.sqlite = Drain-Verdacht (#30086)
+    - guardrail_keys_missing           # async_compaction (+ Schwellwert), post_turn_compact, goal budget u. a.
+    - cli_upgrade_timeline             # Releases-Ordner-MTimes gegen Verhaltensknick
+    - quota_percent_per_million_tokens # Kontingent-Prozent je Mio Tokens nach Modell/Aufwand (rate_limits.*.used_percent in token_count); Gewichtung sichtbar machen
+    - include_subagent_and_workflow_logs # Unteragenten/Workflows liegen in Unterordnern (subagents/, subagents/workflows/); ohne sie fehlt ueber die Haelfte
+    - dedupe_message_ids               # dieselbe Nachrichten-Kennung in mehreren Bloecken: je Kennung einmal, mit hoechstem Wert zaehlen
+
+root_causes:
+  prefill_and_startup:
+    - large_always_loaded_instruction_files
+    - duplicate_always_on_policies
+    - huge_skill_plugin_mcp_catalog_prefill
+    - many_enabled_mcp_servers
+  session_behavior:
+    - long_lived_sessions_without_reset
+    - high_tool_loop_density_large_outputs
+    - repeated_full_file_or_doc_reads
+    - subagent_swarms_rebuilding_fat_context
+    - no_manual_compact_or_new_session
+    - own_orchestration_rules_without_cap   # eigene Regeln/Prompts verlangen je Paket einen Agenten, ohne Hoechstzahl
+    - many_single_steps_instead_of_bundled_calls   # viele Einzelschritte und parallele Sitzungen statt gebuendelter Aufrufe
+  model_and_provider_traps:
+    - huge_context_without_early_compaction
+    - mid_session_model_or_effort_switch_breaks_cache
+    - max_context_model_with_late_compaction_default
+    - thinking_left_high_for_routine_edits
+    - cache_read_ratio_collapsed   # bekannte Bug-Klasse, siehe known_provider_incidents
+    - subagent_model_or_effort_above_session   # Unteragenten-Modell/Effort teurer als die Sitzung
+    - fast_mode_or_priority_tier_weighting   # Fast-/Priority-Modus und Modellgewichtung kosten mehr (z. B. service_tier)
+    - thinking_tokens_billed_as_output   # Denk-Tokens zaehlen als Ausgabe (Mehrfachpreis); hoher Aufwand, Denk-Schaltworte, Fast-Modus
+  tooling_and_automation:
+    - background_agents_or_watchers_still_spending
+    - unbounded_retries_or_smoke_loops
+    - retry_poll_loops_identical_commands
+    - full_web_or_doc_fetches_pasted_into_chat
+    - idle_senders_loops_scheduled_tasks_goal_checkins
+    - sampling_loop_needs_follow_up   # Turns mit >=5 true Samples in logs_2.sqlite; Tool-Sektion 5 (openai/codex#30086)
+    - fork_subagents_full_history_resend   # Fork erbt ganze Konversation; Status-Poll ~30 s (anthropics/claude-code#105981)
+    - unprompted_subagent_swarm   # ein Prompt loest Dutzende Subagenten aus (#113513); Hintergrund-Agent sendet Bericht erneut (#114367)
+    - desktop_app_background_sampling   # Desktop-App/Memories verbrauchen ohne Auftrag (openai/codex#19662, #19732, #18699)
+    - self_continuation_after_background_tasks   # Sitzung plant nach jeder Hintergrundaufgabe selbst weiter (z. B. Ultracode)
+  provider_side:
+    - context_window_grown_without_config_change
+    - cli_upgrade_changed_defaults   # Update-Datum gegen Verhaltensknick korrelieren
+    - accounting_change_suspected_unconfirmed   # nur mit tokens_per_quota_point-Knick belegen
+    - post_reset_quota_drain_server_side   # Verbrauch springt nach Fenster-Reset; mehrere Anbieter gemeldet
+  config_guardrails:
+    - missing_async_compaction
+    - missing_async_compact_threshold
+    - missing_post_turn_compact_threshold
+    - missing_goal_token_budget
+    - advisory_cap_treated_as_enforced   # Empfehlung ans Modell (z. B. Workflow-Groesse) faelschlich als erzwungener Deckel verbucht
+  measurement_gaps:
+    - context_pct_confused_with_quota_balance
+    - cache_reads_treated_as_free
+    - no_session_signals_checked
+    - billing_path_confusion_api_key_env_override   # z. B. ANTHROPIC_API_KEY gesetzt = API-Abrechnung statt Plan-Kontingent
+    - vendor_side_counting_not_locally_visible   # App-Chat, Cloud, Abostufe und Zaehlweise des Herstellers sind lokal nicht sichtbar
+    - account_or_plan_tier_change_looks_like_drain   # Kontowechsel oder kleinere Abostufe wirkt wie Mehrverbrauch; Stufe ausweisen (z. B. claude auth status)
+
+report_style:
+  audience: endnutzerin_ohne_technik_hintergrund
+  # Die Zusammenfassung ganz oben ist die eigentliche Ausgabe fuer die
+  # Endnutzerin: Alltagssprache, sachlich und nuechtern (keine Kindersprache,
+  # keine Uebertreibung). Zahlen immer mit Einordnung ("fast dreimal so viel"
+  # statt nur "+177 %"). Unvermeidbare Fachbegriffe einmal in einem Satz
+  # erklaeren (z. B. Kontextfenster = Gedaechtnis, das bei jeder Anfrage
+  # mitgeschickt wird). Empfehlungen als konkrete Handlungsoptionen, keine
+  # Umsetzung. Die technischen Abschnitte darunter bleiben vollstaendig.
+  summary_tone: sachlich_laienverstaendlich
+  technical_evidence: vollstaendig_dahinter
+  # Nachvollziehbarkeit: Der Report erklaert in Alltagssprache, was in
+  # welcher Reihenfolge geprueft wurde und was dabei herauskam, damit auch
+  # Nicht-ITler den Ablauf und die Schluessel nachvollziehen koennen.
+  pruefweg: verstaendlich_in_alltagssprache
+  # Jede Empfehlung beantwortet vier Fragen in Alltagssprache:
+  # Was ist los? Warum (Beleg)? Was kann die Nutzerin tun? Was bringt es?
+  empfehlungen: was_warum_was_tun_wirkung
+  # Der Report endet mit einem kopierfertigen Prompt, den die Endnutzerin
+  # ihrer eigenen KI (z. B. ihrem Coding-Assistant) geben kann, um die
+  # empfohlenen Fixes umzusetzen. Anforderungen an diesen Prompt:
+  # - eigenstaendig verstaendlich, auch ohne diesen Report
+  # - nennt konkrete Dateien (Tilde-Pfade), Schluessel und Zielwerte aus den
+  #   Befunden, keine erfundenen Optionen
+  # - enthaelt keine Secrets und keine Kontodaten
+  # - begrenzt den Scope ausdruecklich ("nur diese Aenderungen, sonst nichts")
+  # - jeder Fix nennt seinen Beleg und sein Abnahmekriterium (woran die
+  #   ausfuehrende KI erkennt, dass der Fix wirkt); Fixes zu unbewiesenen
+  #   Ursachen sind verboten (siehe evidence_and_self_check)
+  # - schliesst Kosten-, Account- und Billing-Aenderungen aus, soweit sie
+  #   nicht ausdruecklich empfohlen werden
+  # - verlangt zum Schluss eine kurze Nachpruefung (z. B. erneute Messung)
+  #   und eine Rueckmeldung in einfacher Sprache
+  fix_prompt: kopierfertig_fuer_eigene_ki
+
+report_required:
+  - nutzer_zusammenfassung   # laienverstaendlich, siehe report_style
+  - pruefweg_verstaendlich   # was wurde in welcher Reihenfolge geprueft, Ergebnis je Schritt, Alltagssprache
+  - measurement_summary   # Ausgabe von tools/measure_codex_burn.py, Knicke mit Datum
+  - known_incidents_checked   # Recherche-Datum + Treffer/keine Treffer zu known_provider_incidents
+  - controls_table  # tool, control, live, heuristic, status, evidence
+  - root_causes_yes_or_unknown
+  - top_5_fixes_recommendations_only   # je Empfehlung: Was/Warum/Was-tun/Wirkung, siehe report_style.empfehlungen
+  - fix_prompt   # kopierfertiger Prompt fuer die eigene KI, siehe report_style.fix_prompt; zusaetzlich als evidence/fix-prompt.md
+  - self_check_ergebnis   # Ergebnis des Selbstchecks aus evidence_and_self_check, je Punkt kurz belegt
+  - not_verified
+
+# Beweispflicht und Selbstcheck: nichts melden oder empfehlen, was nicht
+# belegt ist — und nichts aendern lassen, was kein Problem war.
+evidence_and_self_check:
+  rules:
+    - "jeder Befund (DRIFT) traegt einen Beleg: Live-Datei mit Wert, Messung mit Datum oder datierte externe Quelle; ohne Beleg gilt UNKNOWN"
+    - "jede Empfehlung und jeder Fix im fix_prompt geht auf einen belegten Befund zurueck; Empfehlungen aus UNKNOWN oder Vermutung sind verboten"
+    - "nichts aus known_non_causes als Ursache oder Fix aufnehmen"
+    - "jeder Fix im fix_prompt traegt sein Abnahmekriterium: woran die ausfuehrende KI erkennt, dass der Fix wirkt (Schluessel jetzt gesetzt, Version mindestens X, Messwert erneut erhoben und besser)"
+  self_check_vor_report:
+    - "jeder DRIFT hat einen Beleg (Datei+Wert, Messung oder Quelle mit Datum)"
+    - "jede Empfehlung hat einen belegten Befund als Anker"
+    - "kein Fix ohne Abnahmekriterium"
+    - "kein Widerspruch zu known_non_causes"
+    - "read-only eingehalten: keine Config-Aenderung, keine Kosten, keine Secrets in der Ausgabe"
+    - "not_verified ist gefuellt oder begruendet leer"
+  ergebnis_im_report: "self_check_bestanden: ja/nein mit kurzem Befund je Punkt"
+
+known_measurements:
+  # Beispiel-Messung aus einer einzelnen Umgebung (Referenzwert, keine
+  # Allgemeingueltigkeit; auf der geprueften Maschine neu messen):
+  # tool_output_token_limit sparte dort nur ~0,2 Mio
+  # Token/Tag -> kein Burn-Hebel, nur Hygiene. Wirksam: frueheres Compact
+  # (Fenster-Prozent), Schleifen-Stopp.
+  tool_output_cap_is_minor: true
+
+standing_research:
+  # Tagesaktuelle Vorabrecherche: fester Bestandteil jedes Laufs und laeuft
+  # VOR der Checkliste (STARTPROMPT Schritt 3), mit Datum und Suchbegriffen
+  # im Report. Die Liste known_provider_incidents ist der Startpunkt, nie
+  # die Grenze: Verbrauchs-Bugs, Quota-/Abrechnungs-Aenderungen und
+  # entfernte oder umbenannte Guardrail-Schluessel aendern sich laufend,
+  # darum gehoert frische Recherche zum Audit selbst.
+  als_fester_bestandteil: tagesaktuelle_vorabrecherche_vor_der_checkliste
+  per_run:
+    - "je Tool aus tools_to_consider: frische Websuche zu token burn, quota
+      drain, rate limit, cache bug (GitHub-Issues des Anbieters, offizielle
+      Changelogs und Doku, Community-Foren)"
+    - "Recherche-Datum und Suchbegriffe im Report festhalten
+      (known_incidents_checked); auch 'keine Treffer' ist ein Ergebnis"
+    - "Neufunde datiert in den Report und als Ergaenzung fuer
+      known_provider_incidents vorschlagen (mit refs und status)"
+    - "Guardrail-/Config-Schluessel: Schema bzw. Doku der installierten
+      Version je Tool frisch recherchieren, nicht aus Vorlaeufen uebernehmen"
+
+known_provider_incidents:
+  # Gemeldete Verbrauchs-Bugs, Abrechnungs-Aenderungen und entfernte
+  # Guardrails je Anbieter. Datierte Eintraege, kein Dauerzustand; vor
+  # jedem Audit neu pruefen und per standing_research ergaenzen.
+  - date: "2026-03"
+    tool: claude-code
+    pattern: cache_read_ratio_collapsed   # Cache-Read-Anteil bis 4,3 %, ~20x Token-Inflation pro Turn
+    refs: ["anthropics/claude-code#40524", "anthropics/claude-code#34629", "anthropics/claude-code#34410"]
+    status: "behoben in v2.1.90/2.1.91; --resume-Drain und 200K-Tool-Result-Cap zuletzt offen"
+  - date: "2026-03"
+    tool: claude-code
+    pattern: session_resume_und_parallele_sessions_drain
+    refs: ["anthropics/claude-code#38029", "anthropics/claude-code#37436"]
+    status: gemeldet
+  - date: "2026-06"
+    tool: codex
+    pattern: sampling_loop_needs_follow_up   # ein Turn sampelt wiederholt mit grossen Token-Deltas
+    refs: ["openai/codex#30086"]
+    status: gemeldet; Signal liegt in logs_2.sqlite (nicht in rollout-JSONL), verifiziert 2026-12-08
+  - date: "2026-06"
+    tool: codex
+    pattern: post_reset_quota_drain_server_side   # 5h-Limit in ~41 min / ~1,35 Mio Token; passiver Drain ohne Nutzung
+    refs: ["openai/codex#30002", "openai/codex#29963", "openai/codex#26512"]
+    status: gemeldet, von OpenAI nicht bestaetigt
+  - date: "2026-10"
+    tool: codex
+    pattern: trivial_prompts_drain_und_grosse_einzel_session   # 14,07 Mio Token in 38 min (Astra High)
+    refs: ["openai/codex#51088", "openai/codex#60395"]
+    status: gemeldet
+  - date: "2026-06-01"
+    tool: github-copilot-chat
+    pattern: billing_model_change   # PRU -> AI Credits (1 Credit = 0,01 USD); cached Tokens zaehlen; kein Fallback-Modell bei leerem Kontingent
+    refs: ["github community discussion #198620"]
+    status: wirksam; Nutzerberichte ueber Spruenge von 29 auf 750 USD/Monat
+  - date: "2026-11-21"
+    tool: gemini-cli
+    pattern: post_reset_quota_drain_server_side   # Antigravity Weekly nach November-Update, Google AI Pro
+    refs: ["discuss.ai.google.dev/t/203344"]
+    status: gemeldet
+  - date: "2026-08"
+    tool: claude-code
+    pattern: guardrail_key_removed   # CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION (200er-Subagenten-Deckel) in v2.1.224 entfernt und no-op; gesetzte Schluessel gegen die installierte Version pruefen (guardrail_keys_vs_installed_version)
+    refs: ["code.claude.com/docs/en/env-vars"]
+    status: "entfernt; wirksamer Ersatz: CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS (Default 20)"
+  - date: "2026-03"
+    tool: claude-code
+    pattern: cache_ttl_regression   # Prompt-Cache-TTL still von 1h auf 5min zurueckgefallen; 20-32 % Kosteninflation, Pausen >5min erzwingen volle Neuerstellung
+    refs: ["anthropics/claude-code#46829"]
+    status: "gemeldet; Gegenmassnahme ENABLE_PROMPT_CACHING_1H pruefen"
+  - date: "2026-04"
+    tool: claude-code
+    pattern: windows_429_plan_drain   # Windows: 429-Banner verbraucht Wochenkontingent ohne aktive Nutzung
+    refs: ["anthropics/claude-code#51291"]
+    status: gemeldet
+  - date: "2026-04"
+    tool: codex
+    pattern: desktop_app_idle_quota_consumption   # Desktop verbraucht Quota ohne Prompt; Hintergrund-Sampling der Memories bei scheinbar idle App; Memories-Mehrverbrauch von OpenAI bestaetigt
+    refs: ["openai/codex#19662", "openai/codex#19732", "openai/codex#18699", "openai/codex#37445"]
+    status: teilweise_bestaetigt
+  - date: "2026-06"
+    tool: codex
+    pattern: wait_poll_full_history_calls   # jede Warte-/Statusabfrage ist ein voller Aufruf mit ganzer Historie; 49,4 Mio Tokens in 43 min gemeldet
+    refs: ["openai/codex#32309", "openai/codex#13733", "openai/codex#35259"]
+    status: "offen; Teilmassnahmen in 0.147.0 und 0.163.0"
+  - date: "2026-07"
+    tool: codex
+    pattern: background_loop_single_turn_drain   # gpt-5.6-sol Ultra: ein Turn mit 9,78 Mio Token leert das Wochenlimit
+    refs: ["openai/codex#33276"]
+    status: gemeldet
+  - date: "2026-10"
+    tool: claude-code
+    pattern: fork_subagent_transcript_resend   # agent_summary sendet volles Transkript je Hintergrund-Agent etwa alle 30 s; Fork-Subagenten erben die ganze Konversation (Default an seit v2.1.302)
+    refs: ["anthropics/claude-code#105981", "anthropics/claude-code#104358"]
+    status: "offen; Gegenmassnahmen: CLAUDE_CODE_FORK_SUBAGENT=0, Subagent-Modell/Effort begrenzen"
+  - date: "2026-10"
+    tool: claude-code
+    pattern: agents_sdk_harness_metering   # Dritthersteller-Harnesses und Agents SDK verbrauchen das 5h-Limit schneller als Claude Code
+    refs: ["zeronoise.ai Bericht 2026-10-25"]
+    status: gemeldet
+  - date: "2026-11"
+    tool: gemini-cli
+    pattern: custom_agents_4x_quota   # Antigravity --agent verbraucht ~4x Gemini-Quota; Wochenquota nach Reset 26.11. etwa 3,6x kleiner
+    refs: ["google-antigravity/antigravity-cli#1890", "discuss.ai.google.dev/t/206231", "discuss.ai.google.dev/t/206181"]
+    status: gemeldet
+  - date: "2026-12"
+    tool: claude-code
+    pattern: unprompted_subagent_swarm   # ein gewoehnlicher Prompt loest 30-40 Subagenten aus (>60 % des Wochenlimits); Hintergrund-Agent sendet fertigen Bericht erneut
+    refs: ["anthropics/claude-code#113513", "anthropics/claude-code#114367"]
+    status: gemeldet
+  - date: "2026-12"
+    tool: gemini-cli
+    pattern: post_reset_quota_drain_dezember   # 64 % der Wochenquota in ~20h nach Reset 01.12.; ploetzliche Erschoepfung unter v2.37.0
+    refs: ["discuss.ai.google.dev/t/208320", "discuss.ai.google.dev/t/209184"]
+    status: gemeldet
+  - date: "2026-12-08"
+    tool: "cursor, grok, kimi-code, opencode, continue, aider"
+    pattern: keine_aktuellen_verbrauchs_bug_meldungen_gefunden
+    refs: []
+    status: keine_befunde
+
+known_non_causes:
+  # Geprueft und NICHT bestaetigt (Abgleich mit der Ursachenliste vom
+  # 2026-12-08): diese Punkte nicht als Ursache melden; hoechstens als
+  # widerlegte Vermutung erwaehnen, wenn ein Nutzer danach fragt.
+  - cold_subagent_starts_majority_claim   # Behauptung "73 % der ungecachten Tokens von kalten Unteragenten-Starts"; nachgemessen 12,4 %
+  - codex_double_charge_above_272k_context   # vom Hersteller am 2026-07-13 zurueckgewiesen
+  - idle_compaction_as_main_driver   # nachgemessen: 1 von 76 Kuerzungen
+  - bypass_mode_required_for_high_burn   # widerlegt (Messung 2026-10-09)
+  - codex_missing_hook_approval   # Fehlalarm eines Pruefers (2026-10-10)
+  - ultracode_high_burn_issues   # #92349, #66762, #101441: inaktiv geschlossen, keine Herstellerantwort, keine Bestaetigung
+
+status_enum: [OK, DRIFT, UNKNOWN, N/A]

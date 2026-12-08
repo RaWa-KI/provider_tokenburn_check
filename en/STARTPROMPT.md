@@ -1,0 +1,41 @@
+# STARTPROMPT — token-burn audit
+
+Read-only. Execute `audit.yaml` in this folder root. The check is generic
+(`generic_scope`): assume nothing from earlier runs or other machines —
+every finding comes from the live files and the installed versions on the
+audited machine.
+
+1. If needed, create exactly one task with:
+   `python3 tools/new_neutral_task.py --task-name token-burn-audit`
+   (Linux/macOS `python3`, Windows `python`; equivalent with PowerShell 7:
+   `pwsh -NoProfile -File tools/New-NeutralTask.ps1 -TaskName 'token-burn-audit'`)
+2. Measure first (read-only), then use the output as the report's baseline:
+   `python3 tools/measure_codex_burn.py --days 30`
+   (Windows: `python`. Covers Codex; if Codex is not installed, skip this step and mark it N/A
+   in the report — for other tools, inventory and native signals apply)
+3. **Fresh same-day pre-research** (fixed part of every run, before the
+   checklist; `standing_research` in `audit.yaml`): check
+   `known_provider_incidents` for currency AND search freshly per provider
+   from `tools_to_consider` for new consumption bugs, quota reports and
+   removed guardrail keys (GitHub issues, changelogs, forums). Put the
+   research date and search terms in the report; propose new finds as dated
+   additions to the list.
+4. Run the checklist in `audit.yaml`.
+5. **Self-check** (`evidence_and_self_check` in `audit.yaml`) before writing
+   the report: no finding without evidence, no recommendation without an
+   evidenced finding, no fix without an acceptance criterion, nothing from
+   `known_non_causes`. Put the result into the report as
+   `self_check_result`.
+6. Write the report to that task's `evidence/` (and a short `docs/` summary
+   if useful). Structure and style follow `report_style`/`report_required`
+   in `audit.yaml`: layperson-friendly summary on top, then a short,
+   understandable audit trail (what was checked, what came out), clear
+   recommendations (what is going on / why / what you can do / what it
+   gains), full technical evidence below. End with a copy-ready fix prompt
+   for the end user's own AI — every fix with evidence and an acceptance
+   criterion — also as a separate file `evidence/fix-prompt.md` so it can be
+   copied directly.
+7. Update only your own provider handoff under the task
+   (`.claude/` / `.grok/` / `.codex/` / `.kimi-code/`).
+
+No config edits. No billing changes. No secrets in output.

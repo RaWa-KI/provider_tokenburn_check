@@ -1,0 +1,6 @@
+__pycache__/
+_run/
+session/
+# eigene Audit-Laeufe bleiben lokal / own audit runs stay local
+de/tasks/*/
+en/tasks/*/
