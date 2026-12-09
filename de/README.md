@@ -62,3 +62,10 @@ ignoriert wurde.
   eigenen Handoff-Namespace.
 - Eigene Lauf-Ordner (`tasks/<Lauf>/`) sind git-ignoriert und bleiben
   lokal — das Repo bleibt blanko.
+
+## Fehler melden und mitmachen
+
+Etwas klappt nicht oder du hast eine Idee? Wie du einen Fehler meldest
+oder eine Änderung vorschlägst, auch mit einem Kopier-Prompt für deine
+KI, steht in der
+[Mitmach-Anleitung](https://github.com/RaWa-KI/provider_tokenburn_check/blob/main/CONTRIBUTING.md).

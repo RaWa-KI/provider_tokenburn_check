@@ -28,6 +28,13 @@ per Webrecherche erneuert wird.
 
 `LICENSE` (CC0) gilt für das gesamte Paket.
 
+### Fehler melden und mitmachen
+
+Fehler melden, Ideen vorschlagen oder Änderungen einbringen kann jede
+Person mit GitHub-Konto. Wie das geht, auch mit einem Kopier-Prompt, der
+die eigene KI die Meldung schreiben lässt, steht in
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ---
 
 ## English
@@ -57,6 +64,12 @@ The checklist carries a dated list of known provider consumption bugs
 
 `LICENSE` (CC0) applies to the whole package.
 
+### Report bugs and contribute
+
+Anyone with a GitHub account can report bugs, suggest ideas or propose
+changes. [`CONTRIBUTING.md`](CONTRIBUTING.md) explains how, including a
+copy-paste prompt that lets your own AI write the report.
+
 ---
 
 ## Pflege / Maintenance
@@ -69,6 +82,9 @@ The checklist carries a dated list of known provider consumption bugs
   `AGENTS.md` or `tools/` in both language folders (same structure and keys,
   language per folder). The tools under `tools/` are intentionally localized
   (German vs. English output).
+- **CONTRIBUTING.md:** Deutscher und englischer Teil (inkl. Kopier-Prompt)
+  inhaltlich gleich halten. / Keep the German and English parts (including
+  the copy-paste prompt) identical in content.
 
 ---
 

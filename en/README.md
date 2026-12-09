@@ -59,3 +59,10 @@ was ignored.
 - One task folder per run; each provider writes only its own handoff namespace.
 - Your own run folders (`tasks/<run>/`) are git-ignored and stay local —
   the repo stays blank.
+
+## Report bugs and contribute
+
+Something not working, or got an idea? The
+[contributing guide](https://github.com/RaWa-KI/provider_tokenburn_check/blob/main/CONTRIBUTING.md)
+explains how to report a bug or propose a change, including a copy-paste
+prompt for your AI.
