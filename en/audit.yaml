@@ -76,14 +76,16 @@ inventory_controls:
   - startup_context_per_surface   # measure startup load per surface separately (desktop app much larger than CLI); count MCP servers/tools via /context, not via credential files
   - hook_output_context_per_call   # sum hook extra context per tool call (can be millions of characters per day)
   - stop_hook_block_cap   # blocking stop hooks keep the turn running (Claude: CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, default 8, 0 = no cap)
+  - shell_first_tool_mix   # Claude Code: does the model read whole files through the shell (cat, type, Get-Content) instead of the read, search and edit tools? Measure per version and model with tools/measure_claude_burn.py: mean length of shell outputs, share of the tools, field bashFirst. DRIFT only on SHELL-FIRST, SHELL-INSTEAD-OF-TOOL or LEVEL, the field alone is not enough; recommendation: known_countermeasures.shell_first
   - model_and_effort_mix_per_day   # responses and tokens per model and effort per day; pricier models/1M windows as their own row
 
 measurement:
   # Measure first, interpret second: own logs before foreign reports.
-  # The tool covers Codex. For other tools use native signals and inventory;
-  # if Codex is not installed on the machine, this block is skipped
+  # Two tools: Codex (tool, reads, checks) and Claude Code (block
+  # claude_code). For other tools use native signals and inventory; if one
+  # of the two is not installed on the machine, its part is skipped
   # (reported as N/A); the remaining controls run as usual.
-  # Call with python3 (Windows: python). Reads $CODEX_HOME, else
+  # Call with python3 (Windows: python). Codex reads $CODEX_HOME, else
   # ~/.codex; other folder via --codex-home.
   tool: tools/measure_codex_burn.py
   reads: [~/.codex/sessions, ~/.codex/archived_sessions, ~/.codex/config.toml, ~/.codex/logs_2.sqlite]
@@ -98,6 +100,18 @@ measurement:
     - quota_percent_per_million_tokens # quota percent per million tokens by model/effort (rate_limits.*.used_percent in token_count); makes weighting visible
     - include_subagent_and_workflow_logs # subagents/workflows live in subfolders (subagents/, subagents/workflows/); without them more than half is missing
     - dedupe_message_ids               # same message id appears in multiple blocks: count each id once, with the highest value
+  claude_code:
+    # Reads $CLAUDE_CONFIG_DIR, else ~/.claude; other folder via
+    # --claude-home. Prints only lengths, shares, versions and model names,
+    # never contents, commands, paths or project names.
+    tool: tools/measure_claude_burn.py
+    reads: [~/.claude/projects]
+    checks:
+      - shell_output_mean_per_version_and_model   # mean length of shell outputs, share above 10,000 characters
+      - tool_mix_shell_read_search_edit           # share of shell, read, search and edit calls
+      - auto_mode_bash_first_field                # field bashFirst in the auto_mode log attachment = "shell first" assignment
+      - shell_first_version_step                  # same model, same surface: outputs at least doubled, search+edit at least halved
+      - shell_first_level                         # even without a version to compare: at least 20% of outputs above 10,000 characters, search+edit below 5%
 
 root_causes:
   prefill_and_startup:
@@ -135,6 +149,7 @@ root_causes:
     - self_continuation_after_background_tasks   # session keeps planning by itself after every background task (e.g. ultracode)
   provider_side:
     - context_window_grown_without_config_change
+    - shell_first_assignment_large_outputs   # vendor assigns "shell first", model reads whole files through the shell; only claim with a measurement (anthropics/claude-code#116934)
     - cli_upgrade_changed_defaults   # correlate update date with behavior step
     - accounting_change_suspected_unconfirmed   # only claim with a tokens_per_quota_point step
     - post_reset_quota_drain_server_side   # usage jumps after window reset; reported by several providers
@@ -189,7 +204,7 @@ report_style:
 report_required:
   - user_summary   # layperson-friendly, see report_style
   - audit_trail_understandable   # what was checked in which order, result per step, plain language
-  - measurement_summary   # output of tools/measure_codex_burn.py, steps with dates
+  - measurement_summary   # output of tools/measure_codex_burn.py and tools/measure_claude_burn.py, steps with dates or versions
   - known_incidents_checked   # research date + hits/no hits for known_provider_incidents
   - controls_table  # tool, control, live, heuristic, status, evidence
   - root_causes_yes_or_unknown
@@ -218,10 +233,19 @@ evidence_and_self_check:
 known_measurements:
   # Example measurement from a single environment (reference value, not
   # universally valid; measure again on the audited machine):
-  # tool_output_token_limit saved only ~0.2M
+  # Codex: tool_output_token_limit saved only ~0.2M
   # tokens/day there -> not a burn lever, just hygiene. Effective: earlier
-  # compaction (window percent), loop stop.
+  # compaction (window percent), loop stop. Does not apply to Claude Code
+  # with an evidenced shell_first finding; long outputs are the driver there.
   tool_output_cap_is_minor: true
+  # Claude Code, "shell first" (2026-12-14, 30 days of logs, field bashFirst
+  # set). Opus 5.5, VS Code, main sessions, 2.1.345 -> 2.1.346: mean shell
+  # output 1,436 -> 5,584 characters, search 6 -> 0%, edit 11 -> 1% of the
+  # calls. Opus 5.5 across all surfaces: share of outputs above 10,000
+  # characters 6 -> 33%. Sonnet 5.5 unchanged at around 3,000 characters.
+  # Fable 5.2 inconspicuous without the field (around 2,600), with the field
+  # around 8,000 characters already in older versions.
+  shell_first_example_opus_vscode_chars: [1436, 5584]
 
 standing_research:
   # Fresh same-day pre-research: a fixed part of every run and runs BEFORE
@@ -336,11 +360,76 @@ known_provider_incidents:
     pattern: post_reset_quota_drain_december   # 64% of weekly quota in ~20h after the Dec 1 reset; sudden exhaustion on v2.37.0
     refs: ["discuss.ai.google.dev/t/208320", "discuss.ai.google.dev/t/209184"]
     status: reported
+  - date: "2026-12-13"
+    tool: claude-code
+    pattern: shell_first_large_outputs   # since 2.1.346 Opus 5.5 in auto mode reads whole files through the shell instead of the read and search tools; shell outputs 3-7x longer, context grows ~2.4x faster per call, session ends after 78 instead of 225 calls (report, VS Code on Windows). Log signature: auto_mode attachment with bashFirst=true; the field existed before without these effects. Not evidenced: what was changed in 2.1.346
+    refs: ["anthropics/claude-code#116934"]
+    status: "open, not confirmed by the vendor (as of 2026-12-14); measurement: tools/measure_claude_burn.py, countermeasures: known_countermeasures.shell_first"
   - date: "2026-12-08"
     tool: "cursor, grok, kimi-code, opencode, continue, aider"
     pattern: no_current_consumption_bug_reports_found
     refs: []
     status: no_findings
+
+known_countermeasures:
+  # Building blocks for recommendations and the fix_prompt. Use only if the
+  # related finding was measured on the audited machine; check keys and
+  # versions against the installed version first.
+  shell_first:
+    only_if: "SHELL-FIRST, SHELL-INSTEAD-OF-TOOL or LEVEL reported by tools/measure_claude_burn.py"
+    what_is_going_on: >
+      The AI reads whole files through the command line instead of opening
+      just the part it needs. Everything it reads stays in the memory of the
+      session and is sent again with every further request. That empties the
+      quota faster and fills the session sooner.
+    note_auto_mode: >
+      The "shell first" assignment is tied to auto mode and comes from the
+      vendor; no documented switch for it is known. Another permission mode
+      (Shift+Tab) asks more often; only your own measurement shows whether
+      it lowers consumption. Never turn off all permission prompts instead.
+    options:   # offer in this order
+      - own_line_in_claude_md: >
+          Add to ~/.claude/CLAUDE.md (all projects) or to the project's
+          CLAUDE.md: "Read files with the read tool and only the part you
+          need, not whole files via cat, type or Get-Content. Use the search
+          tool for searching and the edit tool for changes." This is an
+          instruction to the model, not an enforced cap; re-measure the
+          effect.
+      - check_version_and_roll_back: >
+          Check the version per surface (claude --version; in VS Code the
+          version number of the extension). If the measurement shows the
+          step at the change to 2.1.346, roll back to 2.1.345, not blindly
+          to even older versions: on the command line "claude install
+          2.1.345", in VS Code via "Install Specific Version" of the
+          extension. Pause automatic updates meanwhile
+          (DISABLE_AUTOUPDATER=1, or auto update of the extension off) and
+          turn them back on afterwards, otherwise security updates are
+          missing. If the step is at another version, the last inconspicuous
+          one from your own measurement applies.
+      - lower_output_cap: >
+          Lower bashOutputMaxChars in ~/.claude/settings.json, e.g. to 10000
+          (default 30000, allowed 4000 to 128000, from version 2.1.261).
+          Longer outputs go to a file and the AI only sees a short preview.
+          Risk: it then reads the file piece by piece and uses about as much
+          in many small steps. The cap only limits the length, not the
+          cause.
+      - other_model_for_long_work: >
+          For long sessions choose a model that is inconspicuous in your own
+          measurement (section 2, compare the same field). In the example
+          that was Sonnet 5.5; Fable 5.2 only without the field. Mind the
+          price and quota of the model, and switch in a new session, not
+          midway.
+      - extra_own_hook: >
+          Only for users who write their own hooks: a check before the tool
+          call (PreToolUse) for shell commands. It rejects plain read
+          commands on a whole file if the file is larger than a threshold
+          (e.g. 8 KB) and names the read tool with a section as the way to
+          go. Commands with a filter, a pipe or a section pass; if the check
+          itself fails, it does not block.
+    acceptance: >
+      Measure again after one working day (--days 1): mean shell output and
+      the share above 10,000 characters are back near the value before the
+      step, and search and edit calls occur again.
 
 known_non_causes:
   # Checked and NOT confirmed (cross-check with the causes list dated

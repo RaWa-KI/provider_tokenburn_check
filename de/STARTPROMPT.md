@@ -10,10 +10,13 @@ installierten Version der geprüften Maschine.
    (Linux/macOS `python3`, Windows `python`; gleichwertig mit PowerShell 7:
    `pwsh -NoProfile -File tools/New-NeutralTask.ps1 -TaskName 'token-burn-audit'`)
 2. Zuerst messen (read-only), Ausgabe als Messbasis in den Report übernehmen:
-   `python3 tools/measure_codex_burn.py --days 30`
-   (Windows: `python`. Deckt Codex ab; ist Codex nicht installiert, entfällt der Schritt und
-   wird im Report als N/A geführt — für andere Tools gelten Inventar und
-   native Signale)
+   `python3 tools/measure_codex_burn.py --days 30` (Codex) und
+   `python3 tools/measure_claude_burn.py --days 30` (Claude Code)
+   (Windows: `python`. Fehlt eines der beiden Tools, meldet sein Werkzeug N/A
+   und der Report führt es so — für andere Tools gelten Inventar und
+   native Signale). Zeigt die Claude-Messung `SHELL-ZUERST`,
+   `SHELL-STATT-WERKZEUG` oder `NIVEAU`, die Empfehlung aus
+   `known_countermeasures.shell_first` in `audit.yaml` nehmen.
 3. **Tagesaktuelle Vorabrecherche** (fester Bestandteil, vor der Checkliste;
    `standing_research` in `audit.yaml`): die Liste
    `known_provider_incidents` auf Aktualität prüfen UND je Provider aus

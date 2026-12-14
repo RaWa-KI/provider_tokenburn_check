@@ -22,7 +22,9 @@ optional.
 Der Lauf misst zuerst die eigenen Codex-Logs
 (`tools/measure_codex_burn.py`, read-only) und zeigt Knicke in
 Tokens/Call, Cache-Anteil, Kontextfenster und Retry-Schleifen, bevor die
-Checkliste läuft. Die Checkliste führt eine datierte Liste bekannter
+Checkliste läuft. Für Claude Code misst `tools/measure_claude_burn.py`
+(read-only, ohne Inhalte auszugeben), ob das Modell ganze Dateien über die
+Shell liest und dadurch den Kontext füllt. Die Checkliste führt eine datierte Liste bekannter
 Provider-Verbrauchsbugs (`known_provider_incidents`), die vor jedem Lauf
 per Webrecherche erneuert wird.
 
@@ -59,6 +61,9 @@ optional.
 The run first measures your own Codex logs
 (`tools/measure_codex_burn.py`, read-only) and flags steps in tokens/call,
 cache share, context window and retry loops before the checklist runs.
+For Claude Code, `tools/measure_claude_burn.py` (read-only, prints no
+contents) measures whether the model reads whole files through the shell and
+fills the context that way.
 The checklist carries a dated list of known provider consumption bugs
 (`known_provider_incidents`), refreshed via web research before each run.
 
@@ -92,6 +97,7 @@ copy-paste prompt that lets your own AI write the report.
 
 | Funktion (Nutzersicht) | Pruefbefehl | zuletzt gemessen | Status |
 |---|---|---|---|
-| Eigenen Token-Burn aus Codex-Logs messen: Tages-Trend mit Knick, Cache-Anteil-Knick (Cache-Kollaps), Kontextfenster-Historie, Retry-Schleifen, needs_follow_up-Schleifen (logs_2.sqlite), fehlende Guardrail-Keys, CLI-Upgrades | python -B de/tools/measure_codex_burn.py --days 30 [zeit=120] | 2026-12-08, Funktionsnachweis gruen: Knick-Erkennung, Fenster-Historie, 9 Guardrail-Keys (Schema rust-v0.174.0), Cache- und needs_follow_up-Auswertung korrekt; unter Linux (Ubuntu 24.04, python3) gruen inkl. CODEX_HOME/--codex-home und N/A-Meldungen bei fehlenden Logs, Config oder Releases-Ordner; 2026-12-08 Kommentar-Falle bei Guardrail-Keys behoben: nur aktive Zuweisungen zaehlen (zeilenverankert, kein `#`-Kommentar, keine Praefix-Kollision), Testfaelle de+en gruen, Echtlauf zeigt async_compaction korrekt als fehlend | gilt |
-| Neutralen Audit-Task ohne PowerShell anlegen (Windows, Linux, macOS), Probelauf ohne Schreiben | python -B de/tools/new_neutral_task.py --task-name token-burn-audit --dry-run [zeit=60] | 2026-12-08, unter Linux (Ubuntu 24.04) gruen: Probelauf und Anlage, Struktur wie beim PowerShell-Skript | gilt |
-| Neutralen Audit-Task mit Ordnerstruktur und Handoffs anlegen | pwsh -NoProfile -NonInteractive -File de/tools/New-NeutralTask.ps1 -TaskName 'token-burn-audit' [zeit=60] | 2026-10-29, Template-BEL-Fix per Format-Hex verifiziert | gilt |
+| Eigenen Token-Burn aus Codex-Logs messen: Tages-Trend mit Knick, Cache-Anteil-Knick (Cache-Kollaps), Kontextfenster-Historie, Retry-Schleifen, needs_follow_up-Schleifen (logs_2.sqlite), fehlende Guardrail-Keys, CLI-Upgrades | `python -B de/tools/measure_codex_burn.py --days 30` [zeit=120] | 2026-12-08, Funktionsnachweis gruen: Knick-Erkennung, Fenster-Historie, 9 Guardrail-Keys (Schema rust-v0.174.0), Cache- und needs_follow_up-Auswertung korrekt; unter Linux (Ubuntu 24.04, python3) gruen inkl. CODEX_HOME/--codex-home und N/A-Meldungen bei fehlenden Logs, Config oder Releases-Ordner; 2026-12-08 Kommentar-Falle bei Guardrail-Keys behoben: nur aktive Zuweisungen zaehlen (zeilenverankert, kein `#`-Kommentar, keine Praefix-Kollision), Testfaelle de+en gruen, Echtlauf zeigt async_compaction korrekt als fehlend | gilt |
+| Treiber "Shell zuerst" an Claude-Code-Protokollen erkennen: je Version und Modell mittlere Laenge der Shell-Ausgaben, Anteil Shell/Lesen/Suchen/Bearbeiten, Feld bashFirst, Knick zwischen Versionen und dauerhaft hohes Niveau | `python -B de/tools/measure_claude_burn.py --days 30` [zeit=300] | 2026-12-14, unter Windows de+en gruen: Knick 2.1.345 -> 2.1.346 bei Opus 5.5 in VS Code erkannt (1.436 -> 5.584 Zeichen), Sonnet 5.5 ohne Meldung, N/A-Meldung bei fehlenden Protokollen; Linux/macOS nicht gemessen | gilt |
+| Neutralen Audit-Task ohne PowerShell anlegen (Windows, Linux, macOS), Probelauf ohne Schreiben | `python -B de/tools/new_neutral_task.py --task-name token-burn-audit --dry-run` [zeit=60] | 2026-12-08, unter Linux (Ubuntu 24.04) gruen: Probelauf und Anlage, Struktur wie beim PowerShell-Skript | gilt |
+| Neutralen Audit-Task mit Ordnerstruktur und Handoffs anlegen | `pwsh -NoProfile -NonInteractive -File de/tools/New-NeutralTask.ps1 -TaskName 'token-burn-audit'` [zeit=60] | 2026-10-29, Template-BEL-Fix per Format-Hex verifiziert | gilt |
