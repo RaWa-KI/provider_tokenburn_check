@@ -111,7 +111,7 @@ def scan(days, home):
             continue
         with fh:
             for line in fh:
-                if "token_count" not in line and "tool_call" not in line and '"model"' not in line:
+                if "token_count" not in line and "tool_call" not in line and "function_call" not in line and '"model"' not in line:
                     continue
                 try:
                     pl = json.loads(line).get("payload") or {}
