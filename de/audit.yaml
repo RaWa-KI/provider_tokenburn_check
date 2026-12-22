@@ -57,7 +57,10 @@ heuristics:
   explicit_budget_if_supported: true
 
 inventory_controls:
-  - auto_compaction
+  - auto_compaction   # auch pruefen, ob die gesetzte Grenze unter dem Fenster JEDES genutzten Modells liegt: eine Grenze ueber dem Fenster wirkt nicht (tools/measure_codex_burn.py Abschnitt 3 und 7)
+  - absolute_history_per_answer   # mitgeschickte Tokens je Antwort absolut, nicht nur in Prozent des Fensters: bei 1-Mio-Fenstern ist eine Kuerzung bei 40 % rechnerisch OK und der Verlauf trotzdem der groesste Verbraucher; dann Heuristik OK melden UND den Treiber nennen
+  - speed_tier_priority_mode   # Schnell-/Priority-Modus als Standard gesetzt (Codex service_tier = priority/fast/ultrafast)? Faktor je Modell und Tarif auf der aktuellen Preisseite nachlesen; ist er bewusst gewaehlt: OK mit Vermerk, keine Empfehlung
+  - wait_polls_on_running_commands   # Aufrufe, die nur nachfragen, ob ein eigener Befehl fertig ist, senden den ganzen Verlauf mit; getrennt von Warten auf Unteragenten ausweisen (tools/measure_codex_burn.py Abschnitt 7)
   - prefill_or_project_doc_caps
   - parallelism_caps   # Standardgrenzen steigen mit Updates (Claude Code 2.1.349: 20 -> 64 gleichzeitige Unteragenten; OpenCode 2.6.0: Verschachtelung 1 -> 2); nur ein selbst gesetzter Deckel zaehlt als OK
   - effort_or_thinking_defaults
@@ -95,12 +98,16 @@ measurement:
   checks:
     - tokens_per_call_day_trend_step   # letzte 3 Tage vs. Median davor, >20 % = Knick
     - cache_read_share_step            # Cache-Anteil letzte 3 Tage vs. Median davor, Einbruch = Cache-Kollaps
-    - model_context_window_history     # Fenster waechst ohne eigene Config-Aenderung = Provider-Knick
+    - model_context_window_history     # Fenster waechst ohne eigene Config-Aenderung = Provider-Knick; Modellwechsel in der Sitzung zaehlt je Modell, zwei Fenster nebeneinander sind nur ein HINWEIS
     - retry_poll_loop_share            # identische Tool-Kommandos >=3x je Session
-    - needs_follow_up_loop_turns       # Turns mit >=5 true Samples in logs_2.sqlite = Drain-Verdacht (#30086)
+    - needs_follow_up_loop_turns       # Turns mit >=5 true Samples in logs_2.sqlite = nur Verdacht (#30086), auch normale Arbeit mit vielen Werkzeugaufrufen erzeugt das Signal; allein als UNKNOWN melden
     - guardrail_keys_missing           # async_compaction (+ Schwellwert), post_turn_compact, goal budget u. a.
     - cli_upgrade_timeline             # Releases-Ordner-MTimes gegen Verhaltensknick
     - quota_percent_per_million_tokens # Abschnitt 6: Kontingent-Prozent je Mio Tokens je Tag und Fenster (rate_limits.*.used_percent in token_count, Anstieg nur innerhalb desselben Fensters); KONTINGENT-KNICK = letzte 3 Tage ueber 1,5x Median davor; Fenster-Ueberlappung nur als Hinweis
+    - compact_limit_vs_window          # Abschnitt 3: GRENZE WIRKUNGSLOS (Grenze nicht unter dem Fenster) oder GRENZE SPAET (ueber 80 %)
+    - speed_tier_set                   # Abschnitt 3: HINWEIS SCHNELLMODUS, nur die Einstellung, kein Verbrauchsbeleg
+    - wait_poll_share                  # Abschnitt 7: Anteil der Tokens fuer reines Warten, Befehle und Unteragenten getrennt; WARTE-ABFRAGEN ab 10 %
+    - observed_compaction_level        # Abschnitt 7: Verlauf vor der Kuerzung je Modell und Fenster; SPAETE KUERZUNG ueber 80 %
     - include_subagent_and_workflow_logs # Unteragenten/Workflows liegen in Unterordnern (subagents/, subagents/workflows/); ohne sie fehlt ueber die Haelfte
     - dedupe_message_ids               # dieselbe Nachrichten-Kennung in mehreren Bloecken: je Kennung einmal, mit hoechstem Wert zaehlen
   claude_code:
@@ -118,6 +125,14 @@ measurement:
       - shell_first_slow_rise                     # ohne Sprung zwischen Nachbarversionen: gegen die erste Version des Zeitraums verdoppelt (Zusatz "schleichend")
       - shell_output_day_step                     # Abschnitt 4: gleiche Version, an einem spaeteren Tag mindestens doppelt so lange Ausgaben und Suchen+Bearbeiten mindestens halbiert (TAGES-KNICK, Aenderung ohne Versionswechsel); nur laengere Ausgaben = HINWEIS TAGES-ANSTIEG
       - code_mode_repl_output                     # Code Mode: Rueckgabe des Werkzeugs REPL zaehlt als Ausgabe (+Code); Aufrufe aus dem Code (Kennung repl_ oder toolu_cc_) nur im Werkzeug-Mix
+      - history_and_cache_per_answer              # Abschnitt 5: mitgeschickte Tokens und Cache-Anteil je Antwort, Modell, Sitzungsart; GROSSER VERLAUF = mindestens die Haelfte der Tokens aus Antworten ueber 200.000
+      - observed_compaction_level                 # Abschnitt 5: Verlauf vor und nach der Kuerzung je Modell
+      - startup_load_per_surface                  # Abschnitt 5: Median der ersten Antwort neuer Sitzungen je Oberflaeche; HINWEIS STARTLAST ab 1,3-fach
+  other_tools:
+    # Ohne eigenes Messwerkzeug; Orte vor dem Lauf an der installierten Version pruefen.
+    kimi-code: "~/.kimi-code/sessions/**/*.jsonl, Zeilen type=usage.record: Tokens, Cache und groesster Verlauf je Modell; Kuerzung ueber [loop_control] compaction_trigger_ratio (Standard 0.85, 0.5 bis 0.99) und reserved_context_size"
+    grok: "~/.grok/sessions/**/signals.json: contextTokensUsed, contextWindowTokens, compactionCount; Kuerzung ueber [session] auto_compact_threshold_percent (Standard 85)"
+    opencode: "~/.local/share/opencode/opencode.db (nur lesend oeffnen); Kuerzung ueber compaction.buffer = freizuhaltender Teil des Fensters (Prozent oder Tokens)"
 
 root_causes:
   prefill_and_startup:
@@ -146,6 +161,7 @@ root_causes:
     - background_agents_or_watchers_still_spending
     - unbounded_retries_or_smoke_loops
     - retry_poll_loops_identical_commands
+    - wait_polls_resend_full_history
     - full_web_or_doc_fetches_pasted_into_chat
     - idle_senders_loops_scheduled_tasks_goal_checkins
     - sampling_loop_needs_follow_up   # Turns mit >=5 true Samples in logs_2.sqlite; Tool-Sektion 5 (openai/codex#30086)
@@ -162,6 +178,7 @@ root_causes:
     - post_reset_quota_drain_server_side   # Verbrauch springt nach Fenster-Reset; mehrere Anbieter gemeldet
   config_guardrails:
     - missing_async_compaction
+    - compact_limit_above_model_window
     - missing_async_compact_threshold
     - missing_post_turn_compact_threshold
     - missing_goal_token_budget
@@ -207,6 +224,8 @@ report_style:
   # - jeder Fix nennt seinen Beleg und sein Abnahmekriterium (woran die
   #   ausfuehrende KI erkennt, dass der Fix wirkt); Fixes zu unbewiesenen
   #   Ursachen sind verboten (siehe evidence_and_self_check)
+  # - laesst jede Aenderung einzeln mit altem und neuem Wert bestaetigen und
+  #   sichert die Datei vorher
   # - schliesst Kosten-, Account- und Billing-Aenderungen aus, soweit sie
   #   nicht ausdruecklich empfohlen werden
   # - verlangt zum Schluss eine kurze Nachpruefung (z. B. erneute Messung)
@@ -232,6 +251,8 @@ evidence_and_self_check:
     - "jeder Befund (DRIFT) traegt einen Beleg: Live-Datei mit Wert, Messung mit Datum oder datierte externe Quelle; ohne Beleg gilt UNKNOWN"
     - "jede Empfehlung und jeder Fix im fix_prompt geht auf einen belegten Befund zurueck; Empfehlungen aus UNKNOWN oder Vermutung sind verboten"
     - "nichts aus known_non_causes als Ursache oder Fix aufnehmen"
+    - "bewusste Entscheidungen der Nutzerin (z. B. Schnellmodus bleibt an) als OK mit Vermerk fuehren, nicht erneut empfehlen und im fix_prompt als 'bleibt so' nennen"
+    - "beruehrt ein Vorschlag eine vorhandene eigene Regel, diese Regel nennen und ihre Ergaenzung vorschlagen, keine zweite daneben"
     - "jeder Fix im fix_prompt traegt sein Abnahmekriterium: woran die ausfuehrende KI erkennt, dass der Fix wirkt (Schluessel jetzt gesetzt, Version mindestens X, Messwert erneut erhoben und besser)"
   self_check_vor_report:
     - "jeder DRIFT hat einen Beleg (Datei+Wert, Messung oder Quelle mit Datum)"
@@ -352,7 +373,7 @@ known_provider_incidents:
     tool: claude-code
     pattern: fork_subagent_transcript_resend   # agent_summary sendet volles Transkript je Hintergrund-Agent etwa alle 30 s; Fork-Subagenten erben die ganze Konversation (Default an seit v2.1.302)
     refs: ["anthropics/claude-code#105981", "anthropics/claude-code#104358"]
-    status: "#105981 am 2026-11-29 als Duplikat geschlossen, Behebung in der Aenderungsliste nicht belegt; #104358 nicht geplant (2026-12-08); Gegenmassnahmen: CLAUDE_CODE_FORK_SUBAGENT=0, Subagent-Modell/Effort begrenzen"
+    status: "#105981 am 2026-11-29 geschlossen, laut Anbieter ab 2.1.318 geloest; #104358 nicht geplant (2026-12-08); Gegenmassnahmen: CLAUDE_CODE_FORK_SUBAGENT=0, Subagent-Modell/Effort begrenzen"
   - date: "2026-10"
     tool: claude-code
     pattern: agents_sdk_harness_metering   # Dritthersteller-Harnesses und Agents SDK verbrauchen das 5h-Limit schneller als Claude Code
@@ -366,8 +387,8 @@ known_provider_incidents:
   - date: "2026-12"
     tool: claude-code
     pattern: unprompted_subagent_swarm   # ein gewoehnlicher Prompt loest 30-40 Subagenten aus (>60 % des Wochenlimits); Hintergrund-Agent sendet fertigen Bericht erneut
-    refs: ["anthropics/claude-code#113513", "anthropics/claude-code#114367"]
-    status: "#113513 am 2026-12-05 als Duplikat geschlossen, #114367 offen (Stand 2026-12-22)"
+    refs: ["anthropics/claude-code#113513", "anthropics/claude-code#114367", "anthropics/claude-code#119518"]
+    status: "#113513 am 2026-12-05 als Duplikat geschlossen, #114367 und #119518 offen (Stand 2026-12-22)"
   - date: "2026-12"
     tool: antigravity
     pattern: post_reset_quota_drain_dezember   # 64 % der Wochenquota in ~20h nach Reset 01.12.; ploetzliche Erschoepfung unter v2.37.0
@@ -401,7 +422,7 @@ known_provider_incidents:
   - date: "2026-12-14"
     tool: codex
     pattern: shared_pool_and_model_launch_drain   # Dezember: ChatGPT und Codex teilen ein Kontingent (Plus, Pro, Business; Chat und Work zusammengelegt), dazu Start von GPT-6.3 Astra; Meldungen: Wochenkontingent in Stunden leer, Wochenfenster frueher neu gestartet, Kontingentverbrauch je Token wie GPT-6.2 statt dokumentiert etwa 0,33x
-    refs: ["openai/codex#67784", "openai/codex#68137", "openai/codex#67942", "openai/codex#69340", "openai/codex#67899"]
+    refs: ["openai/codex#67784", "openai/codex#68137", "openai/codex#67942", "openai/codex#69340", "openai/codex#67899", "openai/codex#69453"]
     status: "gemeldet, von OpenAI nicht bestaetigt (Stand 2026-12-22); gemeinsamer Topf laut Fachpresse, Anbietertext nicht gefunden; Messung: tools/measure_codex_burn.py Abschnitt 6 (KONTINGENT-KNICK, Fenster-Ueberlappung)"
   - date: "2026-12-15"
     tool: claude-code
@@ -433,8 +454,33 @@ known_provider_incidents:
     pattern: usage_display_overcount   # /usage zeigte Token-Summen zwei- bis dreimal zu hoch; seit v2.1.354 zaehlt jede Antwort einmal, gespeicherte Summen werden fuer Tage mit vorhandenen Protokollen korrigiert
     refs: ["anthropics/claude-code CHANGELOG 2.1.354"]
     status: "behoben in v2.1.354; /usage-Vergleiche ueber diese Version hinweg sind verzerrt (vendor_usage_display_overcount)"
+  - date: "2026-12-10"
+    tool: claude-code
+    pattern: parallel_agents_limits_faster   # Limits mit parallelen Agenten und Unteragenten bei gleicher Arbeit deutlich schneller erreicht
+    refs: ["anthropics/claude-code#116200"]
+    status: "gemeldet, offen, vom Anbieter nicht bestaetigt (Stand 2026-12-22)"
+  - date: "2026-12-17"
+    tool: claude-code
+    pattern: headless_loop_context_growth   # unbeaufsichtigte Pruefschleife: Verlauf waechst je Runde ohne Warnung oder Deckel, 458 Mio Tokens
+    refs: ["anthropics/claude-code#118244"]
+    status: gemeldet
+  - date: "2026-12-17"
+    tool: kimi-code
+    pattern: five_hour_limit_inconsistent   # 5-Stunden-Limit greift bei uneinheitlichem Verbrauch (rund 2,3 gegen 4,1 Mio Tokens)
+    refs: ["MoonshotAI/kimi-code#6562"]
+    status: gemeldet
+  - date: "2026-12-18"
+    tool: antigravity
+    pattern: parallel_subagents_images_no_compaction   # parallele Unteragenten sammeln Hunderte Bilder ueber 200.000 Tokens ohne Kuerzung
+    refs: ["google-antigravity/antigravity-cli#2683"]
+    status: gemeldet
+  - date: "2026-12-19"
+    tool: codex
+    pattern: idle_limit_drop   # 5-Stunden-Limit sinkt ohne Eingaben (0.179.0)
+    refs: ["openai/codex#69464"]
+    status: gemeldet
   - date: "2026-12-22"
-    tool: "github-copilot-chat, kimi-code, continue, aider"
+    tool: "github-copilot-chat, continue, aider"
     pattern: keine_aktuellen_verbrauchs_bug_meldungen_gefunden
     refs: []
     status: keine_befunde
@@ -509,6 +555,35 @@ known_countermeasures:
       Nach einem Arbeitstag erneut messen (--days 1): mittlere Shell-Ausgabe
       und Anteil ueber 10.000 Zeichen liegen wieder nahe am Wert vor dem
       Knick, Suchen und Bearbeiten kommen wieder vor.
+
+  wait_polling:
+    nur_bei: "Meldung WARTE-ABFRAGEN in tools/measure_codex_burn.py Abschnitt 7"
+    was_ist_los: >
+      Waehrend ein Befehl laeuft, fragt die KI immer wieder nach, ob er
+      fertig ist. Jede Nachfrage schickt das ganze bisherige Gespraech mit.
+    optionen:
+      - warteregel_ergaenzen: >
+          In die eigenen Anweisungen (Codex: ~/.codex/AGENTS.md) oder in eine
+          schon vorhandene Warteregel: "Auf laufende Befehle je Nachfrage
+          mindestens 50 Sekunden warten (wait mit yield_time_ms ab 50000),
+          nicht im Sekundentakt nachfragen." Vorher pruefen, dass die Datei
+          unter project_doc_max_bytes bleibt. Eine Bitte an das Modell, kein
+          erzwungener Deckel.
+    abnahme: "Nach 7 Tagen erneut messen (--days 7): Anteil unter 10 %, kaum noch Aufrufe unter 10 Sekunden Wartezeit."
+  late_compaction:
+    nur_bei: "Meldung GRENZE WIRKUNGSLOS, GRENZE SPAET, SPAETE KUERZUNG (Codex) oder GROSSER VERLAUF (Claude Code), bei anderen Werkzeugen ein gemessener Verlauf ueber 80 % des Fensters"
+    was_ist_los: >
+      Der bisherige Verlauf geht bei jeder Antwort mit. Wird er erst kurz vor
+      dem vollen Fenster zusammengefasst, zahlt jede Antwort den grossen
+      Verlauf.
+    hinweis: >
+      Frueheres Kuerzen kostet Einzelheiten aus dem Gespraech. Als Abwaegung
+      anbieten, nicht als Fehler; der Anbieter-Standard ist oft spaeter.
+    optionen:
+      - codex: "~/.codex/config.toml: model_auto_compact_token_limit unter 80 % des kleinsten genutzten Fensters setzen"
+      - claude_code: "/autocompact je Modell oder autoCompactWindow in ~/.claude/settings.json (ab 100000); die Umgebungsvariable CLAUDE_CODE_AUTO_COMPACT_WINDOW hat Vorrang"
+      - kimi_code: "~/.kimi-code/config.toml: [loop_control] compaction_trigger_ratio senken"
+    abnahme: "Neue Kuerzungen liegen in der Messung unter der gesetzten Grenze, Tokens je Aufruf sinken."
 
 known_non_causes:
   # Geprueft und NICHT bestaetigt (Abgleich mit der Ursachenliste vom

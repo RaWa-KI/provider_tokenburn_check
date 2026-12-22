@@ -14,7 +14,10 @@ installierten Version der geprüften Maschine.
    `python3 tools/measure_claude_burn.py --days 30` (Claude Code)
    (Windows: `python`. Fehlt eines der beiden Tools, meldet sein Werkzeug N/A
    und der Report führt es so — für andere Tools gelten Inventar und
-   native Signale). Zeigt die Claude-Messung `SHELL-ZUERST`,
+   native Signale; Orte in `measurement.other_tools`). Beide Messungen
+   gleichzeitig starten und je Lauf bis zu fünf Minuten Zeit lassen; bei
+   sehr vielen Protokollen kürzer messen (`--days 7`) und das im Report
+   nennen. Zeigt die Claude-Messung `SHELL-ZUERST`,
    `SHELL-STATT-WERKZEUG` oder `NIVEAU`, die Empfehlung aus
    `known_countermeasures.shell_first` in `audit.yaml` nehmen. Ein
    `TAGES-KNICK` (gleiche Version, an einem späteren Tag längere Ausgaben
@@ -22,7 +25,11 @@ installierten Version der geprüften Maschine.
    hilft keine ältere Version. Ein
    `KONTINGENT-KNICK` der Codex-Messung (gleiche Tokens kosten mehr
    Kontingent) mit den bekannten Vorfällen deuten
-   (`shared_pool_and_model_launch_drain`).
+   (`shared_pool_and_model_launch_drain`). `WARTE-ABFRAGEN`, `GRENZE
+   WIRKUNGSLOS`, `GRENZE SPAET`, `SPAETE KUERZUNG` und `GROSSER VERLAUF`
+   mit `wait_polling` bzw. `late_compaction` aus `known_countermeasures`
+   beantworten. `HINWEIS`-Zeilen und die `FOLLOW-UP-SCHLEIFE` sind allein
+   kein Befund.
 3. **Tagesaktuelle Vorabrecherche** (fester Bestandteil, vor der Checkliste;
    `standing_research` in `audit.yaml`): die Liste
    `known_provider_incidents` auf Aktualität prüfen UND je Provider aus
@@ -47,5 +54,8 @@ installierten Version der geprüften Maschine.
    damit er direkt kopiert werden kann.
 7. Nur den eigenen Provider-Handoff unter dem Task aktualisieren
    (`.claude/` / `.grok/` / `.codex/` / `.kimi-code/`).
+
+Entscheidet sich die Nutzerin nach dem Report gegen einen Vorschlag, ihn aus
+Empfehlungen und `fix-prompt.md` nehmen und als bewusste Wahl vermerken.
 
 Keine Config-Edits. Keine Billing-Änderungen. Keine Secrets in der Ausgabe.

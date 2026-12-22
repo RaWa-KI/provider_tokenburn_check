@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""measure_claude_burn.py - Read-only Claude Code "shell first" self-check.
+"""measure_claude_burn.py - Read-only Claude Code token-burn self-check.
 
 Aggregates the local Claude Code session logs (<config folder>/projects,
-incl. subagent logs) per version and model, and flags one known driver:
+incl. subagent logs) per version and model, and flags two known drivers:
 the model reads whole files through shell commands instead of using the
-read, search and edit tools, so every shell output grows the context.
+read, search and edit tools, so every shell output grows the context; and
+a large history that is sent along with every answer.
 
   1. Mean length of shell outputs, share of outputs above 10,000 characters
      (Code Mode: the output of the REPL tool, which runs the code)
@@ -13,8 +14,9 @@ read, search and edit tools, so every shell output grows the context.
   4. Steps between two versions (same model, surface, session kind, field),
      also a slow rise against the first version of the period
   5. Steps between days within the same version (change not tied to a version)
+  6. History per answer, cache share, compaction level, startup load per surface
 
-Reads lengths, tool names, versions and model names only; never prints
+Reads lengths, token counts, tool names, versions and model names only; never prints
 prompts, commands, outputs, paths or project names. No network, no writes.
 Python 3.10+, standard library only. Runs on Windows, Linux and macOS.
 Claude-Ordner: --claude-home, sonst $CLAUDE_CONFIG_DIR, sonst ~/.claude.
@@ -22,7 +24,7 @@ Claude-Ordner: --claude-home, sonst $CLAUDE_CONFIG_DIR, sonst ~/.claude.
 Usage:  python3 tools/measure_claude_burn.py [--days 30] [--claude-home DIR]
         (Windows: python instead of python3)
 """
-import argparse, collections, datetime, glob, json, os, re
+import argparse, collections, concurrent.futures, datetime, glob, json, os, re, statistics
 
 SHELL = {"Bash", "PowerShell"}
 READ = {"Read"}
@@ -36,7 +38,9 @@ STEP_FACTOR = 2.0     # mean shell output at least doubled between versions
 MIX_DROP = 0.5        # search+edit share at most half of the version before
 MIX_MIN = 5.0         # percent; below this the share is too small to compare
 LEVEL_LARGE = 20.0    # percent of shell outputs above LARGE = high level, even without a step
-MARKERS = ('"tool_use"', '"tool_result"', '"auto_mode"')
+MARKERS = ('"tool_use"', '"tool_result"', '"auto_mode"', '"usage"', '"compact_boundary"')
+BIG_HISTORY = 200_000  # tokens sent along with one answer
+MIN_START = 3         # new sessions per surface needed for a startup value
 
 
 def resolve_claude_home(override=None):
@@ -72,19 +76,38 @@ def text_length(content):
     return 0
 
 
-def read_calls(path, cutoff, seen):
-    """Tool calls of one log file as dicts; `seen` drops copied calls."""
+def history_tokens(usage):
+    return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+
+
+def read_file(job):
+    """One log file: tool calls, usage per answer, compactions, startup load.
+
+    Runs in a worker process. Copies of the same call or answer in other
+    files are dropped later in scan(), oldest file first.
+    """
+    path, cutoff = job
     calls, flag, first_flag = {}, None, None
+    answers, compactions, start, first_ts, pending = {}, [], None, None, None
     in_subagent_folder = "subagents" in path.replace(os.sep, "/").split("/")
-    with open(path, encoding="utf-8", errors="replace") as fh:
+    try:
+        fh = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    with fh:
         for line in fh:
-            if not any(m in line for m in MARKERS):
+            if first_ts is not None and not any(m in line for m in MARKERS):
                 continue
             try:
                 entry = json.loads(line)
             except ValueError:
                 continue
             if not isinstance(entry, dict):
+                continue
+            ts = entry.get("timestamp") or ""
+            first_ts = first_ts or ts or None
+            if entry.get("subtype") == "compact_boundary" and ts >= cutoff:
+                pending = (entry.get("compactMetadata") or {}).get("preTokens")
                 continue
             att = entry.get("attachment")
             if isinstance(att, dict) and att.get("type") == "auto_mode":
@@ -95,6 +118,19 @@ def read_calls(path, cutoff, seen):
             msg = entry.get("message")
             if not isinstance(msg, dict):
                 continue
+            usage = msg.get("usage")
+            if isinstance(usage, dict) and msg.get("id") and ts >= cutoff and history_tokens(usage):
+                kind = "Unteragent" if in_subagent_folder or entry.get("isSidechain") else "Haupt"
+                size, model = history_tokens(usage), msg.get("model") or "?"
+                old = answers.get(msg["id"])
+                if old is None or (usage.get("output_tokens") or 0) > old[4]:
+                    answers[msg["id"]] = (model, kind, size, usage.get("cache_read_input_tokens") or 0,
+                                          usage.get("output_tokens") or 0)
+                if pending:
+                    compactions.append((model, pending, size))
+                    pending = None
+                if start is None and kind == "Haupt" and first_ts and first_ts >= cutoff:
+                    start = (entry.get("entrypoint") or "?", size)
             content = msg.get("content")
             if not isinstance(content, list):
                 continue
@@ -103,10 +139,9 @@ def read_calls(path, cutoff, seen):
                     continue
                 if block.get("type") == "tool_use":
                     cid = block.get("id")
-                    if (not cid or cid in seen or not entry.get("version")
+                    if (not cid or cid in calls or not entry.get("version")
                             or (entry.get("timestamp") or "") < cutoff):
                         continue
-                    seen.add(cid)
                     kind = "Unteragent" if in_subagent_folder or entry.get("isSidechain") else "Haupt"
                     tool = block.get("name") or "?"
                     inner = cid.startswith(FROM_CODE)
@@ -122,10 +157,25 @@ def read_calls(path, cutoff, seen):
     for call in calls.values():
         # the attachment can follow the first calls; then its value applies to them too
         call["flag"] = call["flag"] or first_flag or "kein Auto"
-    return calls.values()
+    return calls, answers, compactions, start
 
 
-def scan(days, home):
+def read_all(jobs, workers):
+    """Results in job order; without worker processes (sandbox, few files) one after the other."""
+    if workers > 1 and len(jobs) >= 50:
+        done = 0
+        try:
+            with concurrent.futures.ProcessPoolExecutor(workers) as pool:
+                for result in pool.map(read_file, jobs, chunksize=8):
+                    done += 1
+                    yield result
+            return
+        except (OSError, RuntimeError, ImportError):  # includes BrokenProcessPool
+            jobs = jobs[done:]
+    yield from map(read_file, jobs)
+
+
+def scan(days, home, workers):
     start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
     cutoff = start.strftime("%Y-%m-%dT%H:%M:%S")
     paths = []
@@ -137,13 +187,23 @@ def scan(days, home):
             continue
     groups = collections.defaultdict(lambda: {"calls": 0, "tools": collections.Counter(), "shell": []})
     seen, unreadable = set(), 0
-    for _, path in sorted(paths):
-        try:
-            calls = read_calls(path, cutoff, seen)
-        except OSError:
+    use = {"answers": {}, "compactions": [], "starts": collections.defaultdict(list)}
+    for result in read_all([(path, cutoff) for _, path in sorted(paths)], workers):
+        if result is None:
             unreadable += 1
             continue
-        for c in calls:
+        calls, answers, compactions, start = result
+        for mid, a in answers.items():
+            old = use["answers"].get(mid)
+            if old is None or a[4] > old[4]:
+                use["answers"][mid] = a
+        use["compactions"].extend(compactions)
+        if start:
+            use["starts"][start[0]].append(start[1])
+        for cid, c in calls.items():
+            if cid in seen:
+                continue
+            seen.add(cid)
             # key: model, surface, kind, flag, version, mode, day
             g = groups[(c["model"], c["surface"], c["kind"], c["flag"], c["version"], c["mode"], c["day"])]
             g["calls"] += 1
@@ -151,7 +211,7 @@ def scan(days, home):
             # calls made inside code only count in the tool mix; the REPL output carries their result
             if c["tool"] in OUTPUT and not c["inner"] and c["chars"] is not None:
                 g["shell"].append(c["chars"])
-    return groups, len(paths), unreadable
+    return groups, len(paths), unreadable, use
 
 
 def label(model, mode):
@@ -239,6 +299,48 @@ def find_day_steps(groups, min_calls):
                 break
 
 
+def print_history(use, min_calls):
+    """Section 5: how much history every answer carries, and where it is cut."""
+    print("\n== 5) Verlauf je Antwort (mitgeschickte Tokens inkl. Zwischenspeicher), Kuerzungen, Startlast ==")
+    if not use["answers"]:
+        print("   keine Verbrauchsangaben in den Protokollen - N/A")
+        return
+    rows = collections.defaultdict(lambda: [0, 0, 0, 0])  # answers, tokens, cached, tokens of big answers
+    for model, kind, size, cached, _out in use["answers"].values():
+        g = rows[(model, kind)]
+        g[0] += 1; g[1] += size; g[2] += cached
+        g[3] += size if size > BIG_HISTORY else 0
+    print(f"{'Modell':28}{'Art':12}{'Antworten':>10}{'Mio Tok':>10}{'Cache%':>8}{'kTok/Antw.':>11}{'>200k%':>8}")
+    for (m, k), (n, tok, cached, big) in sorted(rows.items()):
+        if n >= min_calls:
+            print(f"{m:28}{k:12}{n:>10}{tok / 1e6:>10.1f}{100 * cached / tok:>7.1f}%{tok / n / 1e3:>11.0f}{100 * big / tok:>7.0f}%")
+    cuts = collections.defaultdict(list)
+    for model, before, after in use["compactions"]:
+        cuts[model].append((before, after))
+    for m, pairs in sorted(cuts.items()):
+        n = len(pairs)
+        a, b = (statistics.median(x[i] for x in pairs) / 1e3 for i in (0, 1))
+        print(f"   Kuerzung {m}: {n} Mal, im Median bei {a:.0f} kTok, danach {b:.0f} kTok")
+    starts = {s: (statistics.median(v) / 1e3, len(v)) for s, v in use["starts"].items() if len(v) >= MIN_START}
+    for s, (v, n) in sorted(starts.items()):
+        print(f"   Startlast {s}: Median {v:.0f} kTok ({n} neue Sitzungen)")
+    main_rows = [g for (_, k), g in rows.items() if k == "Haupt"]
+    total = sum(g[1] for g in main_rows)
+    if total and sum(g[0] for g in main_rows) >= min_calls:
+        p = 100 * sum(g[3] for g in main_rows) / total
+        if p >= 50:
+            print(f"!! GROSSER VERLAUF: {p:.0f} % der Tokens in Hauptsitzungen stammen aus Antworten mit ueber 200.000 Tokens Verlauf - siehe audit.yaml known_countermeasures.late_compaction")
+    for (m, k), (n, tok, cached, _big) in sorted(rows.items()):
+        p = 100 * cached / tok
+        if n >= min_calls and p < 50:
+            print(f"!! CACHE-EINBRUCH: {m}, {k}: nur {p:.0f} % aus dem Zwischenspeicher (Richtwert ueber 50 %)")
+    if len(starts) > 1:
+        a, b = max(starts, key=lambda x: starts[x][0]), min(starts, key=lambda x: starts[x][0])
+        f = starts[a][0] / starts[b][0]
+        if f >= 1.3:
+            print(f"HINWEIS STARTLAST: {a} startet mit {f:.1f}-mal so viel wie {b} - Werkzeuge, Skills und Anschluesse dieser Oberflaeche pruefen")
+
+
 HEAD = (f"{'Aufrufe':>8}{'Shell-Mittel':>13}{'>10k':>6}{'Shell%':>8}{'Lesen%':>8}{'Suchen%':>9}{'Bearb.%':>9}")
 
 
@@ -252,6 +354,8 @@ def main():
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--min-calls", type=int, default=80, help="kleinere Gruppen nicht zeigen und nicht vergleichen (Standard 80)")
     ap.add_argument("--claude-home", default=None, help="Claude-Datenordner (Standard: $CLAUDE_CONFIG_DIR, sonst ~/.claude)")
+    ap.add_argument("--workers", type=int, default=min(4, max(1, (os.cpu_count() or 1) // 4)),
+                    help="gleichzeitige Leseprozesse (Standard: ein Viertel der Prozessorkerne, hoechstens 4)")
     args = ap.parse_args()
 
     home, source = resolve_claude_home(args.claude_home)
@@ -259,7 +363,7 @@ def main():
     if not os.path.isdir(os.path.join(home, "projects")):
         print("Keine Sitzungsprotokolle gefunden - Claude-Code-Messung N/A (nicht installiert, oder anderer Ordner per --claude-home)")
         return
-    groups, n_files, unreadable = scan(args.days, home)
+    groups, n_files, unreadable, use = scan(args.days, home, args.workers)
     print(f"Protokolldateien im Zeitraum ({args.days} Tage): {n_files}")
     if unreadable:
         print(f"HINT: {unreadable} Datei(en) nicht lesbar, uebersprungen")
@@ -332,6 +436,8 @@ def main():
     if not day_found:
         print("   kein Tages-Knick innerhalb einer Version")
 
+    print_history(use, args.min_calls)
+
     print("\nLesehilfe: SHELL-ZUERST = Ausgaben mindestens verdoppelt, Suchen und Bearbeiten mindestens halbiert, "
           "Feld bashFirst gesetzt; siehe audit.yaml known_provider_incidents und known_countermeasures. "
           "SHELL-STATT-WERKZEUG = dasselbe ohne das Feld. "
@@ -342,6 +448,7 @@ def main():
           "die Aenderung kam ohne Versionswechsel (Zuteilung vom Anbieter); eine aeltere Version hilft dann nicht. "
           "TAGES-ANSTIEG = nur laengere Ausgaben bei gleichem Werkzeug-Mix, meist andere Arbeit an dem Tag. "
           "+Code = Code Mode: gemessen wird die Rueckgabe von REPL; Aufrufe aus dem Code zaehlen nur im Werkzeug-Mix. "
+          "GROSSER VERLAUF in (5) = der Verlauf selbst ist der Treiber, auch wenn die Kuerzung prozentual frueh genug greift. "
           "Haupt = Hauptsitzung; bei Unteragenten und kleinen Gruppen kann auch ein anderer Auftrag den Knick erklaeren.")
 
 

@@ -14,6 +14,8 @@ Aggregates the local Codex rollout logs (~/.codex/sessions and
   7. needs_follow_up sampling loops in logs_2.sqlite (openai/codex#30086)
   8. Quota percent per million tokens and early window restarts
      (rate_limits in the token_count events)
+  9. Auto-compact limit against the real window, observed compaction level
+ 10. Wait polls (calls that only ask whether something is done), speed tier
 
 No network, no writes, no secrets. Python 3.10+, needs `pip install zstandard`
 (Debian/Ubuntu: `sudo apt install python3-zstandard`) for the compressed
@@ -25,7 +27,7 @@ Codex folder: --codex-home, else $CODEX_HOME (like Codex itself), else ~/.codex.
 Usage:  python3 tools/measure_codex_burn.py [--days 30] [--codex-home DIR]
         (Windows: python instead of python3)
 """
-import argparse, collections, datetime, glob, io, json, os, re, shutil, sqlite3, sys, urllib.parse
+import argparse, collections, datetime, glob, io, json, os, re, shutil, sqlite3, statistics, sys, urllib.parse
 
 try:
     import zstandard
@@ -90,6 +92,32 @@ def guardrail_set(text, key):
     return re.search(r"^\s*" + re.escape(key) + r"\s*=", text, re.M) is not None
 
 
+def toml_value(text, key):
+    """First active assignment of a key as text (quotes and '_' in numbers removed), else None."""
+    m = re.search(r"^\s*" + re.escape(key) + r"\s*=\s*[\"']?([\w.+-]+)", text, re.M)
+    return m.group(1).replace("_", "") if m and m.group(1)[:1].isdigit() else (m.group(1) if m else None)
+
+
+def wait_kind(payload):
+    """("cmd" | "agent" | None, wait time in ms or None) of one tool call.
+
+    None = the call does real work. write_stdin without input is a poll too.
+    """
+    name = payload.get("name")
+    if name not in ("wait", "wait_agent", "list_agents", "write_stdin"):
+        return None, None
+    try:
+        args = json.loads(payload.get("arguments") or payload.get("input") or "{}")
+    except ValueError:
+        args = {}
+    args = args if isinstance(args, dict) else {}
+    if name == "write_stdin" and args.get("chars"):
+        return None, None
+    ms = args.get("yield_time_ms")
+    return ("agent" if name in ("wait_agent", "list_agents") else "cmd",
+            ms if isinstance(ms, (int, float)) else None)
+
+
 def scan(days, home):
     cutoff = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
     paths = [p for p in (glob.glob(os.path.join(home, "sessions", "20*", "*", "*", "*.jsonl"))
@@ -99,7 +127,9 @@ def scan(days, home):
     per_day = collections.defaultdict(lambda: {
         "sessions": 0, "calls": 0, "input": 0, "cached": 0, "output": 0,
         "loop_calls": 0, "loop_input": 0, "test_cmds": 0, "tool_calls": 0})
-    model_window = {}  # (model) -> {window: first_day}
+    model_window = {}  # (model) -> {window: [first timestamp, last timestamp]}
+    waits = {"cmd": [0, 0], "agent": [0, 0], "all": [0, 0], "short": 0}  # [calls, input tokens]
+    compactions = collections.defaultdict(list)  # (model, window) -> input tokens before compaction
     quota = []  # (timestamp, slot, window_minutes, resets_at, used_percent, tokens, uncached, model)
     for path in paths:
         day = os.path.basename(path)[8:18]
@@ -109,13 +139,14 @@ def scan(days, home):
         seen = {}
         pending_loop = False
         model = None
+        window, last_input, kinds = None, 0, []
         fh = open_any(path)
         if fh is None:
             zst_skipped += 1
             continue
         with fh:
             for line in fh:
-                if "token_count" not in line and "tool_call" not in line and "function_call" not in line and '"model"' not in line:
+                if "token_count" not in line and "tool_call" not in line and "function_call" not in line and '"model"' not in line and '"compacted"' not in line:
                     continue
                 try:
                     obj = json.loads(line)
@@ -123,10 +154,15 @@ def scan(days, home):
                 except Exception:
                     continue
                 t = pl.get("type")
-                if model is None and pl.get("model"):
+                # the model can change within a session: every turn_context counts
+                if pl.get("model") and (model is None or obj.get("type") == "turn_context"):
                     model = pl["model"]
+                if obj.get("type") == "compacted" and window and last_input:
+                    compactions[(model or "?", window)].append(last_input)
+                    continue
                 if t in ("custom_tool_call", "function_call"):
                     d["tool_calls"] += 1
+                    kinds.append(wait_kind(pl))
                     key = (pl.get("name") or "", (pl.get("input") or pl.get("arguments") or "")[:160])
                     seen[key] = seen.get(key, 0) + 1
                     pending_loop = seen[key] >= 3
@@ -141,24 +177,34 @@ def scan(days, home):
                     else:
                         di, dc, do = cur
                     prev = cur
+                    if di + do > 0:
+                        names = {k for k, _ in kinds}
+                        waits["all"][0] += 1; waits["all"][1] += di
+                        if names and None not in names:
+                            k = "cmd" if "cmd" in names else "agent"
+                            waits[k][0] += 1; waits[k][1] += di
+                            waits["short"] += any(ms is not None and ms < 10_000 for _, ms in kinds)
+                        kinds = []
+                    last_input = (info.get("last_token_usage") or {}).get("input_tokens") or last_input
                     d["calls"] += 1
                     d["input"] += di; d["cached"] += dc; d["output"] += do
                     if pending_loop:
                         d["loop_calls"] += 1
                         d["loop_input"] += di
                     ctx = info.get("model_context_window")
-                    if model and ctx:
-                        wins = model_window.setdefault(model, {})
-                        wins.setdefault(ctx, day)
-                    rl = pl.get("rate_limits")
                     ts = obj.get("timestamp") or ""
+                    window = ctx or window
+                    if model and ctx:
+                        span = model_window.setdefault(model, {}).setdefault(ctx, [ts or day, ts or day])
+                        span[0], span[1] = min(span[0], ts or day), max(span[1], ts or day)
+                    rl = pl.get("rate_limits")
                     if isinstance(rl, dict) and ts >= cutoff:
                         for slot in ("primary", "secondary"):
                             w = rl.get(slot)
                             if isinstance(w, dict) and isinstance(w.get("used_percent"), (int, float)):
                                 quota.append((ts, slot, w.get("window_minutes"), w.get("resets_at"),
                                               float(w["used_percent"]), di + do, di - dc + do, model))
-    return per_day, model_window, len(paths), zst_skipped, quota
+    return per_day, model_window, len(paths), zst_skipped, quota, waits, compactions
 
 
 def quota_per_day(events):
@@ -276,7 +322,7 @@ def main():
         print("Codex folder not found - Codex measurement N/A (Codex not installed, or other folder via --codex-home)")
         return
 
-    per_day, model_window, n_paths, zst_skipped, quota = scan(args.days, home)
+    per_day, model_window, n_paths, zst_skipped, quota, waits, compactions = scan(args.days, home)
     if zst_skipped:
         print(f"HINT: {zst_skipped} compressed archive file(s) skipped, module 'zstandard' is missing. Install: 'pip install zstandard' (Windows, macOS, venv) or 'sudo apt install python3-zstandard' (Debian/Ubuntu).")
 
@@ -320,8 +366,15 @@ def main():
         print("   no window data in the logs")
     for model, wins in sorted(model_window.items()):
         if len(wins) > 1:
-            hist = ", ".join(f"{w} since {d}" for w, d in sorted(wins.items(), key=lambda x: x[1]))
-            print(f"!! {model}: {hist}")
+            order = sorted(wins.items(), key=lambda x: x[1][0])
+            hist = ", ".join(f"{w} since {span[0][:10]}" for w, span in order)
+            grown = [(a, b) for a, b in zip(order, order[1:]) if b[0] > a[0]]
+            if any(a[1][1] < b[1][0] for a, b in grown):
+                print(f"!! {model}: {hist}")
+            elif grown:
+                print(f"HINT {model}: {hist} - both windows in use side by side, not a provider step")
+            else:
+                print(f"   {model}: {hist}")
         else:
             w = next(iter(wins))
             print(f"   {model}: {w}")
@@ -333,6 +386,19 @@ def main():
     text = open(cfg, encoding="utf-8", errors="replace").read() if os.path.exists(cfg) else ""
     for key in GUARDRAIL_KEYS:
         print(f"   {'OK    ' if guardrail_set(text, key) else 'MISSING'} {key}")
+    limit = toml_value(text, "model_auto_compact_token_limit")
+    if limit and limit.isdigit():
+        limit = int(limit)
+        for w in sorted({w for wins in model_window.values() for w in wins}):
+            m = ", ".join(sorted(name for name, wins in model_window.items() if w in wins))
+            if limit >= w:
+                print(f"!! LIMIT WITHOUT EFFECT: model_auto_compact_token_limit = {limit} is not below the window {w} of {m}; Codex compacts there only at its own default")
+            elif limit > 0.8 * w:
+                p = 100 * limit / w
+                print(f"!! LIMIT LATE: model_auto_compact_token_limit = {limit} is {p:.0f} % of the window {w} of {m} (guide value below 80 %)")
+    tier = toml_value(text, "service_tier")
+    if tier in ("priority", "fast", "ultrafast"):
+        print(f"HINT FAST MODE: service_tier = {tier} - uses more quota depending on model and plan according to the vendor's pricing page; a deliberate choice?")
 
     print("\n== 4) Codex CLI upgrades (correlate behavior steps with updates) ==")
     rel = os.path.join(home, "packages", "standalone", "releases")
@@ -407,11 +473,35 @@ def main():
                   f"Quota+% then counts both windows")
         print("   nan = day with less than 1 M tokens or less than 2 percentage points, too little for a value")
 
+    print("\n== 7) Wait polls and compactions (calls that only ask whether something is done re-send the whole history) ==")
+    n_all, tok_all = waits["all"]
+    if not n_all or not tok_all:
+        print("   no calls in range - N/A")
+    else:
+        for kind, name in (("cmd", "for own commands"), ("agent", "for subagents")):
+            n, tok = waits[kind]
+            mio, p = tok / 1e6, 100 * tok / tok_all
+            print(f"   waiting only {name}: {n} calls, {mio:.1f} M tokens = {p:.1f} %")
+        n = waits["short"]
+        print(f"   of these with a wait time below 10 seconds (yield_time_ms): {n}")
+        p = 100 * (waits["cmd"][1] + waits["agent"][1]) / tok_all
+        if p >= 10:
+            print(f"!! WAIT POLLS: {p:.0f} % of the tokens go to pure waiting - see audit.yaml known_countermeasures.wait_polling")
+        for (m, w), levels in sorted(compactions.items()):
+            n, level = len(levels), statistics.median(levels)
+            lvl, p = level / 1e3, 100 * level / w
+            print(f"   compaction {m}, window {w}: {n} time(s), median at {lvl:.0f} kTok = {p:.0f} % of the window" + ("  !! LATE COMPACTION" if p > 80 else ""))
+        if not compactions:
+            print("   no compaction in range")
+
     print("\nHow to read: STEP in (1) + window change in (2) = provider side. "
           "STEP without window change = check your own config/workflow. "
           "CACHE STEP = cache collapse (bug class). "
           "Loop% > 5 = check retry/poll loops. "
-          "FOLLOW-UP LOOP = quota drain suspicion (#30086). "
+          "FOLLOW-UP LOOP = only a suspicion (#30086): normal work with many tool calls in one turn also produces the signal. "
+          "LIMIT WITHOUT EFFECT/LATE, LATE COMPACTION = the history is only compacted shortly before the window is full. "
+          "WAIT POLLS = at least 10 % of the tokens just for asking. "
+          "FAST MODE is only a hint about the setting. "
           "QUOTA STEP = the same amount of tokens costs more quota: model weighting, quota shared with the chat app "
           "or an accounting change, not distinguishable locally (audit.yaml: accounting_change_suspected_unconfirmed, "
           "shared_quota_pool_across_products). WINDOW OVERLAP = two quota windows active at once (several accounts or an early "

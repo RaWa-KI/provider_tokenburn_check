@@ -14,14 +14,21 @@ audited machine.
    `python3 tools/measure_claude_burn.py --days 30` (Claude Code)
    (Windows: `python`. If one of the two is not installed, its tool reports
    N/A and so does the report — for other tools, inventory and native
-   signals apply). If the Claude measurement shows `SHELL-FIRST`,
+   signals apply, locations in `measurement.other_tools`). Start both
+   measurements at the same time and allow up to five minutes per run; with
+   very many logs measure a shorter period (`--days 7`) and say so in the
+   report. If the Claude measurement shows `SHELL-FIRST`,
    `SHELL-INSTEAD-OF-TOOL` or `LEVEL`, take the recommendation from
    `known_countermeasures.shell_first` in `audit.yaml`. A `DAY-STEP`
    (same version, longer outputs and less search/edit on a later day) is
    a finding not tied to a version: no older version helps then. Read a
    `QUOTA STEP` from the
    Codex measurement (the same tokens cost more quota) against the known
-   incidents (`shared_pool_and_model_launch_drain`).
+   incidents (`shared_pool_and_model_launch_drain`). Answer `WAIT POLLS`,
+   `LIMIT WITHOUT EFFECT`, `LIMIT LATE`, `LATE COMPACTION` and `LARGE
+   HISTORY` with `wait_polling` or `late_compaction` from
+   `known_countermeasures`. `HINT` lines and the `FOLLOW-UP LOOP` are not a
+   finding on their own.
 3. **Fresh same-day pre-research** (fixed part of every run, before the
    checklist; `standing_research` in `audit.yaml`): check
    `known_provider_incidents` for currency AND search freshly per provider
@@ -46,5 +53,8 @@ audited machine.
    copied directly.
 7. Update only your own provider handoff under the task
    (`.claude/` / `.grok/` / `.codex/` / `.kimi-code/`).
+
+If the user decides against a suggestion after the report, remove it from the
+recommendations and `fix-prompt.md` and note it as a deliberate choice.
 
 No config edits. No billing changes. No secrets in output.
