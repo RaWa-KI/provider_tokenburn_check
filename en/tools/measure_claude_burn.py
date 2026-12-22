@@ -7,9 +7,12 @@ the model reads whole files through shell commands instead of using the
 read, search and edit tools, so every shell output grows the context.
 
   1. Mean length of shell outputs, share of outputs above 10,000 characters
+     (Code Mode: the output of the REPL tool, which runs the code)
   2. Share of shell, read, search and edit calls
   3. The "bashFirst" field of the auto-mode attachment (vendor assignment)
-  4. Steps between two versions (same model, surface, session kind, field)
+  4. Steps between two versions (same model, surface, session kind, field),
+     also a slow rise against the first version of the period
+  5. Steps between days within the same version (change not tied to a version)
 
 Reads lengths, tool names, versions and model names only; never prints
 prompts, commands, outputs, paths or project names. No network, no writes.
@@ -25,6 +28,9 @@ SHELL = {"Bash", "PowerShell"}
 READ = {"Read"}
 SEARCH = {"Grep", "Glob"}
 EDIT = {"Edit", "MultiEdit", "NotebookEdit"}
+CODE = {"REPL"}       # Code Mode: the model calls only REPL, its output enters the context
+OUTPUT = SHELL | CODE
+FROM_CODE = ("repl_", "toolu_cc_")  # ids of calls made inside Code Mode code (docs: code-mode)
 LARGE = 10_000        # characters; "large" shell output
 STEP_FACTOR = 2.0     # mean shell output at least doubled between versions
 MIX_DROP = 0.5        # search+edit share at most half of the version before
@@ -102,9 +108,13 @@ def read_calls(path, cutoff, seen):
                         continue
                     seen.add(cid)
                     kind = "subagent" if in_subagent_folder or entry.get("isSidechain") else "main"
+                    tool = block.get("name") or "?"
+                    inner = cid.startswith(FROM_CODE)
                     calls[cid] = {"version": entry["version"], "model": msg.get("model") or "?",
                                   "surface": entry.get("entrypoint") or "?", "kind": kind,
-                                  "tool": block.get("name") or "?", "flag": flag, "chars": None}
+                                  "tool": tool, "flag": flag, "chars": None,
+                                  "mode": "Code" if inner or tool in CODE else "", "inner": inner,
+                                  "day": entry["timestamp"][:10]}
                 elif block.get("type") == "tool_result":
                     call = calls.get(block.get("tool_use_id"))
                     if call is not None and call["chars"] is None:
@@ -134,12 +144,18 @@ def scan(days, home):
             unreadable += 1
             continue
         for c in calls:
-            g = groups[(c["model"], c["surface"], c["kind"], c["flag"], c["version"])]
+            # key: model, surface, kind, flag, version, mode, day
+            g = groups[(c["model"], c["surface"], c["kind"], c["flag"], c["version"], c["mode"], c["day"])]
             g["calls"] += 1
             g["tools"][c["tool"]] += 1
-            if c["tool"] in SHELL and c["chars"] is not None:
+            # calls made inside code only count in the tool mix; the REPL output carries their result
+            if c["tool"] in OUTPUT and not c["inner"] and c["chars"] is not None:
                 g["shell"].append(c["chars"])
     return groups, len(paths), unreadable
+
+
+def label(model, mode):
+    return f"{model} +Code" if mode else model
 
 
 def merge(groups, key_of):
@@ -166,21 +182,61 @@ def high_level(s):
     return s["large"] >= LEVEL_LARGE and s["search"] + s["edit"] < MIX_MIN
 
 
+def is_step(old, new):
+    """Outputs at least doubled; mix = search+edit at most halved (if comparable)."""
+    if old["mean"] <= 0 or new["mean"] < STEP_FACTOR * old["mean"]:
+        return None
+    before, after = old["search"] + old["edit"], new["search"] + new["edit"]
+    return before >= MIX_MIN and after <= MIX_DROP * before
+
+
 def find_steps(groups, min_calls):
-    """Compare neighbouring versions within the same model, surface, kind and field."""
+    """Compare versions within the same model, surface, kind, field and mode.
+
+    Neighbouring versions first. Without such a step, also the first version
+    of the period as a base: a slow rise over several versions (each step
+    below the factor) shows up there. Yields (line, old_v, old, new_v, new,
+    mix, slow).
+    """
+    by_version = merge(groups, lambda k: k[:6])
+    lines = collections.defaultdict(list)
+    for key, g in by_version.items():
+        s = stats(g)
+        if s["calls"] >= min_calls and s["n"] >= min_calls / 4:
+            lines[(key[0], key[1], key[2], key[3], key[5])].append((key[4], s))
+    for key in sorted(lines):
+        rows = sorted(lines[key], key=lambda r: version_key(r[0]))
+        neighbour = False
+        for (old_v, old), (new_v, new) in zip(rows, rows[1:]):
+            mix = is_step(old, new)
+            if mix is not None:
+                neighbour = True
+                yield key, old_v, old, new_v, new, mix, False
+        if neighbour or len(rows) < 3:
+            continue
+        base_v, base = rows[0]
+        for new_v, new in rows[2:]:
+            mix = is_step(base, new)
+            if mix is not None:
+                yield key, base_v, base, new_v, new, mix, True
+                break
+
+
+def find_day_steps(groups, min_calls):
+    """Same version, later day: outputs at least doubled against its first day."""
     lines = collections.defaultdict(list)
     for key, g in groups.items():
         s = stats(g)
         if s["calls"] >= min_calls and s["n"] >= min_calls / 4:
-            lines[key[:4]].append((key[4], s))
+            lines[key[:6]].append((key[6], s))
     for key in sorted(lines):
-        rows = sorted(lines[key], key=lambda r: version_key(r[0]))
-        for (old_v, old), (new_v, new) in zip(rows, rows[1:]):
-            if old["mean"] <= 0 or new["mean"] < STEP_FACTOR * old["mean"]:
-                continue
-            before, after = old["search"] + old["edit"], new["search"] + new["edit"]
-            mix = before >= MIX_MIN and after <= MIX_DROP * before
-            yield key, old_v, old, new_v, new, mix
+        rows = sorted(lines[key])
+        first_day, first = rows[0]
+        for day, s in rows[1:]:
+            mix = is_step(first, s)
+            if mix is not None:
+                yield key, first_day, first, day, s, mix
+                break
 
 
 HEAD = (f"{'Calls':>8}{'Shell mean':>13}{'>10k':>6}{'Shell%':>8}{'Read%':>8}{'Search%':>9}{'Edit%':>9}")
@@ -211,9 +267,9 @@ def main():
         print("   no tool calls in the period - N/A")
         return
 
-    print("\n== 1) Per version and model (Shell mean = mean length of a shell output in characters) ==")
+    print("\n== 1) Per version and model (Shell mean = mean length of a shell output in characters; +Code = Code Mode, output of REPL) ==")
     print(f"{'Version':10}{'Model':28}{HEAD}")
-    total = merge(groups, lambda k: (k[4], k[0]))
+    total = merge(groups, lambda k: (k[4], label(k[0], k[5])))
     hidden = 0
     for key in sorted(total, key=lambda k: (version_key(k[0]), k[1])):
         s = stats(total[key])
@@ -226,36 +282,66 @@ def main():
 
     print("\n== 2) Field bashFirst ('shell first' assignment, only logged in auto mode) ==")
     print(f"{'Version':10}{'Model':28}{'bashFirst':11}{HEAD}")
-    by_flag = merge(groups, lambda k: (k[4], k[0], k[3]))
+    by_flag = merge(groups, lambda k: (k[4], label(k[0], k[5]), k[3]))
     for key in sorted(by_flag, key=lambda k: (version_key(k[0]), k[1], k[2])):
         s = stats(by_flag[key])
         if s["calls"] >= args.min_calls:
             mark = "  !! LEVEL" if key[2] == "yes" and high_level(s) else ""
             print(f"{key[0]:10}{key[1]:28}{key[2]:11}{row(s)}{mark}")
 
-    print("\n== 3) Steps between two versions (same model, same surface, same session kind, same field) ==")
+    print("\n== 3) Steps between two versions (same model, same surface, same session kind, same field; without a jump also against the first version) ==")
     found = False
-    for key, old_v, old, new_v, new, mix in find_steps(groups, args.min_calls):
+    for key, old_v, old, new_v, new, mix, slow in find_steps(groups, args.min_calls):
         found = True
-        model, surface, kind, flag = key
+        model, surface, kind, flag, mode = key
         if mix and flag == "yes":
-            label = "SHELL-FIRST"
+            name = "SHELL-FIRST"
         elif mix:
-            label = "SHELL-INSTEAD-OF-TOOL"
+            name = "SHELL-INSTEAD-OF-TOOL"
         else:
-            label = "SHELL-OUTPUT-STEP"
-        print(f"!! {label}: {model}, {surface}, {kind}, bashFirst={flag}: {old_v} -> {new_v}: "
+            name = "SHELL-OUTPUT-STEP"
+        how = f" (slow, against {old_v})" if slow else ""
+        print(f"!! {name}{how}: {label(model, mode)}, {surface}, {kind}, bashFirst={flag}: {old_v} -> {new_v}: "
               f"shell mean {old['mean']:.0f} -> {new['mean']:.0f} characters ({new['mean'] / old['mean']:.1f}x), "
               f"search {old['search']:.0f} -> {new['search']:.0f} %, edit {old['edit']:.0f} -> {new['edit']:.0f} % "
               f"({old['n']} / {new['n']} shell outputs)")
     if not found:
         print("   no step; without two comparable versions in the period this is not an all-clear (raise --days)")
 
+    print("\n== 4) Per day (UTC; versions: most frequent, then number of others) ==")
+    print(f"{'Day':12}{'Model':28}{'Versions':16}{HEAD}")
+    by_day = merge(groups, lambda k: (k[6], label(k[0], k[5])))
+    versions = collections.defaultdict(collections.Counter)
+    for k, g in groups.items():
+        versions[(k[6], label(k[0], k[5]))][k[4]] += g["calls"]
+    for key in sorted(by_day):
+        s = stats(by_day[key])
+        if s["calls"] >= args.min_calls:
+            top = versions[key].most_common()
+            vtext = top[0][0] + (f" +{len(top) - 1}" if len(top) > 1 else "")
+            print(f"{key[0]:12}{key[1]:28}{vtext:16}{row(s)}")
+    day_found = False
+    for key, first_day, first, day, s, mix in find_day_steps(groups, args.min_calls):
+        day_found = True
+        model, surface, kind, flag, version, mode = key
+        name = "!! DAY-STEP" if mix else "HINT DAY-RISE"
+        print(f"{name}: {label(model, mode)}, {surface}, {kind}, bashFirst={flag}, version {version}: "
+              f"{first_day} -> {day}: shell mean {first['mean']:.0f} -> {s['mean']:.0f} characters "
+              f"({s['mean'] / first['mean']:.1f}x), search {first['search']:.0f} -> {s['search']:.0f} %, "
+              f"edit {first['edit']:.0f} -> {s['edit']:.0f} %")
+    if not day_found:
+        print("   no day step within a version")
+
     print("\nReading aid: SHELL-FIRST = outputs at least doubled, search and edit at least halved, "
           "field bashFirst set; see audit.yaml known_provider_incidents and known_countermeasures. "
           "SHELL-INSTEAD-OF-TOOL = the same without the field. "
           "SHELL-OUTPUT-STEP = longer outputs only, check your own way of working. "
+          "(slow, against X) = no single version jump, but doubled against the first version of the period. "
           "LEVEL in (2) = every fifth shell output above 10,000 characters and hardly any search/edit, a driver even without a version to compare. The field alone is not a finding, only a step or the level is. "
+          "DAY-STEP = same version, outputs at least twice as long on a later day and search+edit at least halved: "
+          "the change came without a version change (vendor assignment); an older version does not help then. "
+          "DAY-RISE = longer outputs only with the same tool mix, usually different work that day. "
+          "+Code = Code Mode: the output of REPL is measured; calls made from the code only count in the tool mix. "
           "main = main session; for subagents and small groups a different task can also explain the step.")
 
 

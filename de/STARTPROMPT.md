@@ -16,7 +16,13 @@ installierten Version der geprüften Maschine.
    und der Report führt es so — für andere Tools gelten Inventar und
    native Signale). Zeigt die Claude-Messung `SHELL-ZUERST`,
    `SHELL-STATT-WERKZEUG` oder `NIVEAU`, die Empfehlung aus
-   `known_countermeasures.shell_first` in `audit.yaml` nehmen.
+   `known_countermeasures.shell_first` in `audit.yaml` nehmen. Ein
+   `TAGES-KNICK` (gleiche Version, an einem späteren Tag längere Ausgaben
+   und weniger Suchen/Bearbeiten) ist ein Befund ohne Versionsbezug: dann
+   hilft keine ältere Version. Ein
+   `KONTINGENT-KNICK` der Codex-Messung (gleiche Tokens kosten mehr
+   Kontingent) mit den bekannten Vorfällen deuten
+   (`shared_pool_and_model_launch_drain`).
 3. **Tagesaktuelle Vorabrecherche** (fester Bestandteil, vor der Checkliste;
    `standing_research` in `audit.yaml`): die Liste
    `known_provider_incidents` auf Aktualität prüfen UND je Provider aus

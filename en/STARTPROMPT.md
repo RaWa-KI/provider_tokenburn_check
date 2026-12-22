@@ -16,7 +16,12 @@ audited machine.
    N/A and so does the report — for other tools, inventory and native
    signals apply). If the Claude measurement shows `SHELL-FIRST`,
    `SHELL-INSTEAD-OF-TOOL` or `LEVEL`, take the recommendation from
-   `known_countermeasures.shell_first` in `audit.yaml`.
+   `known_countermeasures.shell_first` in `audit.yaml`. A `DAY-STEP`
+   (same version, longer outputs and less search/edit on a later day) is
+   a finding not tied to a version: no older version helps then. Read a
+   `QUOTA STEP` from the
+   Codex measurement (the same tokens cost more quota) against the known
+   incidents (`shared_pool_and_model_launch_drain`).
 3. **Fresh same-day pre-research** (fixed part of every run, before the
    checklist; `standing_research` in `audit.yaml`): check
    `known_provider_incidents` for currency AND search freshly per provider

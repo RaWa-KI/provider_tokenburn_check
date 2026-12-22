@@ -37,7 +37,8 @@ tools_to_consider:
   - codex
   - cursor
   - github-copilot-chat
-  - gemini-cli
+  - gemini-cli   # fuer Einzelkonten seit 2026-06-18 abgeschaltet, nur noch mit bezahltem API-Schluessel oder Enterprise; Nachfolger: antigravity
+  - antigravity   # Google Antigravity: Desktop-App und CLI agy; CLI-Einstellungen ~/.gemini/antigravity-cli/settings.json (useG1Credits = nach leerem Kontingent mit AI-Guthaben weiterzahlen, Standard aus)
   - grok
   - kimi-code
   - opencode
@@ -66,7 +67,7 @@ inventory_controls:
   - guardrail_keys_vs_installed_version   # je Tool: JEDER gesetzte Guardrail-/Env-Schluessel gegen Doku/Schema der installierten Version pruefen; entfernt oder umbenannt = DRIFT mit Versionsbeleg (Beispiel: CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION, entfernt in Claude Code v2.1.224, siehe known_provider_incidents; Codex ab 0.175.0: -c/--config gilt nur noch fuer Altschluessel, Guardrails darum in config.toml pruefen)
   - cache_read_ratio_and_misses
   - idle_senders_loops_scheduled_tasks
-  - active_billing_path_env_override
+  - active_billing_path_env_override   # auch: rechnet ein gespeicherter API-Schluessel oder ein Zusatzguthaben nach leerem Kontingent weiter ab (Antigravity useG1Credits bzw. AI credit overages, Standard aus; known_provider_incidents byok_billing_across_account_switch)
   - subagent_context_and_status_traffic   # Fork-/Hintergrund-Subagenten: erben sie die volle Historie, gibt es Status-Polls? (Claude: CLAUDE_CODE_FORK_SUBAGENT, agent_summary ~30s, #105981; Codex: fork_turns)
   - subagent_model_effort_overrides   # Unteragenten koennen teurer sein als die Sitzung: Claude CLAUDE_CODE_SUBAGENT_MODEL / CLAUDE_CODE_SUBAGENT_EFFORT / CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL / Agent-Frontmatter model+effort / modelSettings; Grok [subagents.models]; Kimi [secondary_model]; Codex Subagent-Modelle
   - advisory_vs_enforced_caps   # Ist der Deckel erzwungen oder nur eine Empfehlung ans Modell (z. B. workflowSizeGuideline)? Nur erzwungene Deckel zaehlen als OK
@@ -77,7 +78,7 @@ inventory_controls:
   - startup_context_per_surface   # Startlast je Oberflaeche getrennt messen (Desktop-App deutlich groesser als CLI); Zahl der MCP-Server/Werkzeuge ueber /context, nicht ueber Anmeldedateien
   - hook_output_context_per_call   # Hook-Zusatzkontext je Werkzeugaufruf summieren (kann je Tag Millionen Zeichen sein)
   - stop_hook_block_cap   # Blockierende Stop-Hooks halten den Zug am Laufen (Claude: CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, Standard 8, 0 = keine Grenze)
-  - shell_first_tool_mix   # Claude Code: liest das Modell ganze Dateien per Shell (cat, type, Get-Content) statt mit Lese-, Such- und Bearbeiten-Werkzeug? Je Version und Modell mit tools/measure_claude_burn.py messen: mittlere Laenge der Shell-Ausgaben, Anteil der Werkzeuge, Feld bashFirst. DRIFT nur bei Meldung SHELL-ZUERST, SHELL-STATT-WERKZEUG oder NIVEAU, das Feld allein genuegt nicht; Empfehlung: known_countermeasures.shell_first
+  - shell_first_tool_mix   # Claude Code: liest das Modell ganze Dateien per Shell (cat, type, Get-Content) statt mit Lese-, Such- und Bearbeiten-Werkzeug? Je Version und Modell mit tools/measure_claude_burn.py messen: mittlere Laenge der Shell-Ausgaben, Anteil der Werkzeuge, Feld bashFirst. DRIFT nur bei Meldung SHELL-ZUERST, SHELL-STATT-WERKZEUG oder NIVEAU (auch mit Zusatz "schleichend"), das Feld allein genuegt nicht; Empfehlung: known_countermeasures.shell_first. TAGES-KNICK = gleiche Version, an einem spaeteren Tag laengere Ausgaben und weniger Suchen/Bearbeiten: als Befund ohne Versionsbezug berichten, eine aeltere Version hilft dann nicht; TAGES-ANSTIEG (nur laengere Ausgaben) ist kein Befund
   - model_and_effort_mix_per_day   # Antworten und Tokens je Modell und Aufwand je Tag; teurere Modelle/1-Mio-Fenster als eigene Zeile
   - saved_limits_after_model_default_switch   # neues Standardmodell uebernimmt gespeicherte Grenzen nicht (Claude Code 2.1.354: Aufwand und Auto-Compact-Fenster von Opus/Sonnet 5.5 gelten nicht fuer 5.6 mit 1-Mio-Fenster); nach einem Modellwechsel /effort und /autocompact je Modell pruefen
 
@@ -99,7 +100,7 @@ measurement:
     - needs_follow_up_loop_turns       # Turns mit >=5 true Samples in logs_2.sqlite = Drain-Verdacht (#30086)
     - guardrail_keys_missing           # async_compaction (+ Schwellwert), post_turn_compact, goal budget u. a.
     - cli_upgrade_timeline             # Releases-Ordner-MTimes gegen Verhaltensknick
-    - quota_percent_per_million_tokens # Kontingent-Prozent je Mio Tokens nach Modell/Aufwand (rate_limits.*.used_percent in token_count); Gewichtung sichtbar machen
+    - quota_percent_per_million_tokens # Abschnitt 6: Kontingent-Prozent je Mio Tokens je Tag und Fenster (rate_limits.*.used_percent in token_count, Anstieg nur innerhalb desselben Fensters); KONTINGENT-KNICK = letzte 3 Tage ueber 1,5x Median davor; Fenster-Ueberlappung nur als Hinweis
     - include_subagent_and_workflow_logs # Unteragenten/Workflows liegen in Unterordnern (subagents/, subagents/workflows/); ohne sie fehlt ueber die Haelfte
     - dedupe_message_ids               # dieselbe Nachrichten-Kennung in mehreren Bloecken: je Kennung einmal, mit hoechstem Wert zaehlen
   claude_code:
@@ -114,6 +115,9 @@ measurement:
       - auto_mode_bash_first_field                # Feld bashFirst im Protokoll-Anhang auto_mode = Zuteilung "Shell zuerst"
       - shell_first_version_step                  # gleiches Modell, gleiche Oberflaeche: Ausgaben mindestens verdoppelt, Suchen+Bearbeiten mindestens halbiert
       - shell_first_level                         # auch ohne Vergleichsversion: mindestens 20 % der Ausgaben ueber 10.000 Zeichen, Suchen+Bearbeiten unter 5 %
+      - shell_first_slow_rise                     # ohne Sprung zwischen Nachbarversionen: gegen die erste Version des Zeitraums verdoppelt (Zusatz "schleichend")
+      - shell_output_day_step                     # Abschnitt 4: gleiche Version, an einem spaeteren Tag mindestens doppelt so lange Ausgaben und Suchen+Bearbeiten mindestens halbiert (TAGES-KNICK, Aenderung ohne Versionswechsel); nur laengere Ausgaben = HINWEIS TAGES-ANSTIEG
+      - code_mode_repl_output                     # Code Mode: Rueckgabe des Werkzeugs REPL zaehlt als Ausgabe (+Code); Aufrufe aus dem Code (Kennung repl_ oder toolu_cc_) nur im Werkzeug-Mix
 
 root_causes:
   prefill_and_startup:
@@ -154,7 +158,7 @@ root_causes:
     - context_window_grown_without_config_change
     - shell_first_assignment_large_outputs   # Anbieter teilt "Shell zuerst" zu, Modell liest ganze Dateien per Shell; nur mit Messung belegen (anthropics/claude-code#116934)
     - cli_upgrade_changed_defaults   # Update-Datum gegen Verhaltensknick korrelieren
-    - accounting_change_suspected_unconfirmed   # nur mit tokens_per_quota_point-Knick belegen
+    - accounting_change_suspected_unconfirmed   # nur mit KONTINGENT-KNICK belegen (tools/measure_codex_burn.py Abschnitt 6)
     - post_reset_quota_drain_server_side   # Verbrauch springt nach Fenster-Reset; mehrere Anbieter gemeldet
   config_guardrails:
     - missing_async_compaction
@@ -310,8 +314,8 @@ known_provider_incidents:
     refs: ["github community discussion #198620"]
     status: wirksam; Nutzerberichte ueber Spruenge von 29 auf 750 USD/Monat
   - date: "2026-11-21"
-    tool: gemini-cli
-    pattern: post_reset_quota_drain_server_side   # Antigravity Weekly nach November-Update, Google AI Pro
+    tool: antigravity
+    pattern: post_reset_quota_drain_server_side   # Wochenkontingent nach November-Update, Google AI Pro
     refs: ["discuss.ai.google.dev/t/203344"]
     status: gemeldet
   - date: "2026-08"
@@ -355,8 +359,8 @@ known_provider_incidents:
     refs: ["zeronoise.ai Bericht 2026-10-25"]
     status: gemeldet
   - date: "2026-11"
-    tool: gemini-cli
-    pattern: custom_agents_4x_quota   # Antigravity --agent verbraucht ~4x Gemini-Quota; Wochenquota nach Reset 26.11. etwa 3,6x kleiner
+    tool: antigravity
+    pattern: custom_agents_4x_quota   # agy --agent verbraucht ~4x Gemini-Quota; Wochenquota nach Reset 26.11. etwa 3,6x kleiner
     refs: ["google-antigravity/antigravity-cli#1890", "discuss.ai.google.dev/t/206231", "discuss.ai.google.dev/t/206181"]
     status: gemeldet
   - date: "2026-12"
@@ -365,7 +369,7 @@ known_provider_incidents:
     refs: ["anthropics/claude-code#113513", "anthropics/claude-code#114367"]
     status: "#113513 am 2026-12-05 als Duplikat geschlossen, #114367 offen (Stand 2026-12-22)"
   - date: "2026-12"
-    tool: gemini-cli
+    tool: antigravity
     pattern: post_reset_quota_drain_dezember   # 64 % der Wochenquota in ~20h nach Reset 01.12.; ploetzliche Erschoepfung unter v2.37.0
     refs: ["discuss.ai.google.dev/t/208320", "discuss.ai.google.dev/t/209184", "discuss.ai.google.dev/t/208084"]
     status: gemeldet
@@ -385,20 +389,20 @@ known_provider_incidents:
     refs: ["openai/codex release rust-v0.175.0", "openai/codex#65357", "openai/codex#68347"]
     status: "wirksam ab 0.175.0; Guardrails in ~/.codex/config.toml pruefen (tools/measure_codex_burn.py Abschnitt 3); die 9 Schluessel stehen unveraendert im Schema rust-v0.179.0"
   - date: "2026-12-10"
-    tool: gemini-cli
-    pattern: byok_billing_across_account_switch   # Antigravity: gespeicherter eigener API-Schluessel rechnet nach Kontowechsel weiter ueber die API ab, die Kontingentanzeige bleibt bei 100 %
+    tool: antigravity
+    pattern: byok_billing_across_account_switch   # gespeicherter eigener API-Schluessel rechnet nach Kontowechsel weiter ueber die API ab, die Kontingentanzeige bleibt bei 100 %
     refs: ["google-antigravity/antigravity-cli#2451"]
     status: gemeldet
   - date: "2026-12-12"
-    tool: gemini-cli
-    pattern: background_continue_loop   # Antigravity /btw: wandert ein Befehl in den Hintergrund, speist die CLI endlos "Continue" ein
+    tool: antigravity
+    pattern: background_continue_loop   # /btw: wandert ein Befehl in den Hintergrund, speist die CLI endlos "Continue" ein
     refs: ["google-antigravity/antigravity-cli#2519"]
     status: gemeldet
   - date: "2026-12-14"
     tool: codex
     pattern: shared_pool_and_model_launch_drain   # Dezember: ChatGPT und Codex teilen ein Kontingent (Plus, Pro, Business; Chat und Work zusammengelegt), dazu Start von GPT-6.3 Astra; Meldungen: Wochenkontingent in Stunden leer, Wochenfenster frueher neu gestartet, Kontingentverbrauch je Token wie GPT-6.2 statt dokumentiert etwa 0,33x
     refs: ["openai/codex#67784", "openai/codex#68137", "openai/codex#67942", "openai/codex#69340", "openai/codex#67899"]
-    status: "gemeldet, von OpenAI nicht bestaetigt (Stand 2026-12-22); gemeinsamer Topf laut Fachpresse, Anbietertext nicht gefunden"
+    status: "gemeldet, von OpenAI nicht bestaetigt (Stand 2026-12-22); gemeinsamer Topf laut Fachpresse, Anbietertext nicht gefunden; Messung: tools/measure_codex_burn.py Abschnitt 6 (KONTINGENT-KNICK, Fenster-Ueberlappung)"
   - date: "2026-12-15"
     tool: claude-code
     pattern: fixed_resend_and_idle_compaction_bugs   # behoben: 2.1.348 Auto-Modus hinter Gateway sendete eine Nachricht bis zu 13-mal; 2.1.349 macOS mit zugeklapptem Deckel sendete bei jedem Aufwachen dieselbe lange Anfrage erneut (Verbrauch ueber Nacht); 2.1.353 Leerlauf-Kuerzung lief nach jeder Pause erneut
@@ -440,7 +444,7 @@ known_countermeasures:
   # zugehoerige Befund auf der geprueften Maschine gemessen ist; Schluessel
   # und Versionen vorher gegen die installierte Version pruefen.
   shell_first:
-    nur_bei: "Meldung SHELL-ZUERST, SHELL-STATT-WERKZEUG oder NIVEAU in tools/measure_claude_burn.py"
+    nur_bei: "Meldung SHELL-ZUERST, SHELL-STATT-WERKZEUG oder NIVEAU in tools/measure_claude_burn.py (auch mit Zusatz schleichend)"
     was_ist_los: >
       Die KI liest ganze Dateien ueber die Kommandozeile, statt gezielt den
       noetigen Ausschnitt zu oeffnen. Alles Gelesene bleibt im Gedaechtnis
@@ -474,7 +478,10 @@ known_countermeasures:
           danach wieder einschalten, weil sonst Sicherheitsupdates fehlen.
           Aeltere Versionen haben spaeter behobene Verbrauchsfehler wieder
           (known_provider_incidents, fixed_resend_and_idle_compaction_bugs);
-          das gegen den Gewinn abwaegen.
+          das gegen den Gewinn abwaegen. Zeigt die Messung einen TAGES-KNICK
+          (Abschnitt 4: gleiche Version, an einem spaeteren Tag laengere
+          Ausgaben und weniger Suchen/Bearbeiten), hilft keine aeltere
+          Version; dann die uebrigen Optionen nutzen.
       - ausgabe_deckel_senken: >
           In ~/.claude/settings.json bashOutputMaxChars senken, z. B. auf
           10000 (Standard 30000, erlaubt 4000 bis 128000, ab Version

@@ -21,8 +21,8 @@ optional.
 
 Geprüft werden alle KI-Coding-Werkzeuge, die auf dem Rechner installiert
 sind, zum Beispiel Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI,
-Grok, Kimi Code oder OpenCode (vollständige Liste: `tools_to_consider` in
-`audit.yaml`). Für jedes Werkzeug prüft die Checkliste Einstellungen,
+Antigravity, Grok, Kimi Code oder OpenCode (vollständige Liste:
+`tools_to_consider` in `audit.yaml`). Für jedes Werkzeug prüft die Checkliste Einstellungen,
 Startlast, Schleifen und die installierte Version gegen eine datierte Liste
 bekannter Verbrauchsfehler (`known_provider_incidents`), die vor jedem Lauf
 per Webrecherche erneuert wird. Nicht installierte Werkzeuge erscheinen im
@@ -31,7 +31,8 @@ Report als N/A.
 Für Codex und Claude Code gibt es zusätzlich je ein Messwerkzeug, das die
 eigenen Protokolle auswertet (read-only, ohne Inhalte auszugeben):
 `tools/measure_codex_burn.py` zeigt Knicke in Tokens/Call, Cache-Anteil,
-Kontextfenster und Retry-Schleifen; `tools/measure_claude_burn.py` zeigt,
+Kontextfenster und Retry-Schleifen und wie viel Kontingent eine Million
+Tokens kostet; `tools/measure_claude_burn.py` zeigt je Version und je Tag,
 ob das Modell ganze Dateien über die Shell liest und dadurch den Kontext
 füllt. Fehlt eines der beiden Werkzeuge, entfällt nur diese Messung.
 
@@ -66,8 +67,8 @@ Runs on Windows, Linux and macOS; requires Python 3.10+, PowerShell is
 optional.
 
 The audit covers every AI coding tool installed on the machine, for example
-Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Grok, Kimi Code or
-OpenCode (full list: `tools_to_consider` in `audit.yaml`). For each tool
+Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Antigravity, Grok,
+Kimi Code or OpenCode (full list: `tools_to_consider` in `audit.yaml`). For each tool
 the checklist reviews settings, startup load, loops and the installed
 version against a dated list of known consumption bugs
 (`known_provider_incidents`), refreshed via web research before each run.
@@ -76,9 +77,10 @@ Tools that are not installed show up as N/A in the report.
 For Codex and Claude Code there is also one measurement tool each that
 analyses your own logs (read-only, prints no contents):
 `tools/measure_codex_burn.py` flags steps in tokens/call, cache share,
-context window and retry loops; `tools/measure_claude_burn.py` shows
-whether the model reads whole files through the shell and fills the context
-that way. If one of the two tools is missing, only that measurement is
+context window and retry loops and shows how much quota a million tokens
+cost; `tools/measure_claude_burn.py` shows per version and per day whether
+the model reads whole files through the shell and fills the context that
+way. If one of the two tools is missing, only that measurement is
 skipped.
 
 `LICENSE` (CC0) applies to the whole package.
@@ -111,7 +113,9 @@ copy-paste prompt that lets your own AI write the report.
 
 | Funktion (Nutzersicht) | Pruefbefehl | zuletzt gemessen | Status |
 |---|---|---|---|
-| Eigenen Token-Burn aus Codex-Logs messen: Tages-Trend mit Knick, Cache-Anteil-Knick (Cache-Kollaps), Kontextfenster-Historie, Retry-Schleifen, needs_follow_up-Schleifen (logs_2.sqlite), fehlende Guardrail-Keys, CLI-Upgrades | `python -B de/tools/measure_codex_burn.py --days 30` [zeit=120] | 2026-12-22, Lauf gruen (5 Abschnitte, 18 s), 9 Guardrail-Keys gegen Schema rust-v0.179.0 abgeglichen (keiner entfernt oder umbenannt); 2026-12-08, Funktionsnachweis gruen: Knick-Erkennung, Fenster-Historie, Cache- und needs_follow_up-Auswertung korrekt; unter Linux (Ubuntu 24.04, python3) gruen inkl. CODEX_HOME/--codex-home und N/A-Meldungen bei fehlenden Logs, Config oder Releases-Ordner; 2026-12-08 Kommentar-Falle bei Guardrail-Keys behoben: nur aktive Zuweisungen zaehlen (zeilenverankert, kein `#`-Kommentar, keine Praefix-Kollision), Testfaelle de+en gruen, Echtlauf zeigt async_compaction korrekt als fehlend | gilt |
-| Treiber "Shell zuerst" an Claude-Code-Protokollen erkennen: je Version und Modell mittlere Laenge der Shell-Ausgaben, Anteil Shell/Lesen/Suchen/Bearbeiten, Feld bashFirst, Knick zwischen Versionen und dauerhaft hohes Niveau | `python -B de/tools/measure_claude_burn.py --days 30` [zeit=300] | 2026-12-14, unter Windows de+en gruen: Knick 2.1.345 -> 2.1.346 bei Opus 5.5 in VS Code erkannt (1.436 -> 5.584 Zeichen), Sonnet 5.5 ohne Meldung, N/A-Meldung bei fehlenden Protokollen; Linux/macOS nicht gemessen | gilt |
+| Eigenen Token-Burn aus Codex-Logs messen: Tages-Trend mit Knick, Cache-Anteil-Knick (Cache-Kollaps), Kontextfenster-Historie, Retry-Schleifen, needs_follow_up-Schleifen (logs_2.sqlite), fehlende Guardrail-Keys, CLI-Upgrades | `python -B de/tools/measure_codex_burn.py --days 30` [zeit=120] | 2026-12-22, Lauf de+en gruen (6 Abschnitte, 17 s / 15 s), 9 Guardrail-Keys gegen Schema rust-v0.179.0 abgeglichen (keiner entfernt oder umbenannt); 2026-12-08, Funktionsnachweis gruen: Knick-Erkennung, Fenster-Historie, Cache- und needs_follow_up-Auswertung korrekt; unter Linux (Ubuntu 24.04, python3) gruen inkl. CODEX_HOME/--codex-home und N/A-Meldungen bei fehlenden Logs, Config oder Releases-Ordner; 2026-12-08 Kommentar-Falle bei Guardrail-Keys behoben: nur aktive Zuweisungen zaehlen (zeilenverankert, kein `#`-Kommentar, keine Praefix-Kollision), Testfaelle de+en gruen, Echtlauf zeigt async_compaction korrekt als fehlend | gilt |
+| Treiber "Shell zuerst" an Claude-Code-Protokollen erkennen: je Version und Modell mittlere Laenge der Shell-Ausgaben, Anteil Shell/Lesen/Suchen/Bearbeiten, Feld bashFirst, Knick zwischen Versionen und dauerhaft hohes Niveau | `python -B de/tools/measure_claude_burn.py --days 30` [zeit=300] | 2026-12-22, unter Windows de+en gruen (4 Abschnitte, 134 s / 115 s), Versionsknicke weiter erkannt; 2026-12-14, unter Windows de+en gruen: Knick 2.1.345 -> 2.1.346 bei Opus 5.5 in VS Code erkannt (1.436 -> 5.584 Zeichen), Sonnet 5.5 ohne Meldung, N/A-Meldung bei fehlenden Protokollen; Linux/macOS nicht gemessen | gilt |
+| Claude Code: Aenderung ohne einzelnen Versionssprung erkennen: schleichender Anstieg gegen die erste Version des Zeitraums, TAGES-KNICK je Tag in derselben Version (nur laengere Ausgaben ohne Mix-Verschiebung = Hinweis TAGES-ANSTIEG), Code Mode: Rueckgabe von REPL als Ausgabe, Aufrufe aus dem Code nur im Werkzeug-Mix | `python -B de/tools/measure_claude_burn.py --days 30` [zeit=300] | 2026-12-22, synthetische Testdaten de+en gruen (schleichend 2.1.10 -> 2.1.12 bei Einzelschritten von 1,36- bis 1,5-fach, TAGES-KNICK, TAGES-ANSTIEG, +Code-Mittel 5000 statt der 20000 Zeichen der inneren Aufrufe); Echtlauf de+en gruen | gilt |
+| Codex: Kontingent je Million Tokens messen: Kontingent-Prozent je Tag und Fenster gegen lokale Tokens (gesamt und ungecacht), KONTINGENT-KNICK (letzte 3 Tage ueber 1,5x Median davor), Reset-Zeiten mit Sekunden-Schwankung als ein Fenster, Hinweis bei ueberlappenden Fenstern | `python -B de/tools/measure_codex_burn.py --days 30` [zeit=120] | 2026-12-22, synthetische Testdaten de+en gruen (3,0-fach erkannt, Reset-Schwankung bis 40 s als ein Fenster, eine Ueberlappung gemeldet); Echtlauf de+en gruen (Abschnitt 6 mit Werten) | gilt |
 | Neutralen Audit-Task ohne PowerShell anlegen (Windows, Linux, macOS), Probelauf ohne Schreiben | `python -B de/tools/new_neutral_task.py --task-name token-burn-audit --dry-run` [zeit=60] | 2026-12-08, unter Linux (Ubuntu 24.04) gruen: Probelauf und Anlage, Struktur wie beim PowerShell-Skript | gilt |
 | Neutralen Audit-Task mit Ordnerstruktur und Handoffs anlegen | `pwsh -NoProfile -NonInteractive -File de/tools/New-NeutralTask.ps1 -TaskName 'token-burn-audit'` [zeit=60] | 2026-10-29, Template-BEL-Fix per Format-Hex verifiziert | gilt |

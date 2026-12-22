@@ -7,9 +7,12 @@ the model reads whole files through shell commands instead of using the
 read, search and edit tools, so every shell output grows the context.
 
   1. Mean length of shell outputs, share of outputs above 10,000 characters
+     (Code Mode: the output of the REPL tool, which runs the code)
   2. Share of shell, read, search and edit calls
   3. The "bashFirst" field of the auto-mode attachment (vendor assignment)
-  4. Steps between two versions (same model, surface, session kind, field)
+  4. Steps between two versions (same model, surface, session kind, field),
+     also a slow rise against the first version of the period
+  5. Steps between days within the same version (change not tied to a version)
 
 Reads lengths, tool names, versions and model names only; never prints
 prompts, commands, outputs, paths or project names. No network, no writes.
@@ -25,6 +28,9 @@ SHELL = {"Bash", "PowerShell"}
 READ = {"Read"}
 SEARCH = {"Grep", "Glob"}
 EDIT = {"Edit", "MultiEdit", "NotebookEdit"}
+CODE = {"REPL"}       # Code Mode: the model calls only REPL, its output enters the context
+OUTPUT = SHELL | CODE
+FROM_CODE = ("repl_", "toolu_cc_")  # ids of calls made inside Code Mode code (docs: code-mode)
 LARGE = 10_000        # characters; "large" shell output
 STEP_FACTOR = 2.0     # mean shell output at least doubled between versions
 MIX_DROP = 0.5        # search+edit share at most half of the version before
@@ -102,9 +108,13 @@ def read_calls(path, cutoff, seen):
                         continue
                     seen.add(cid)
                     kind = "Unteragent" if in_subagent_folder or entry.get("isSidechain") else "Haupt"
+                    tool = block.get("name") or "?"
+                    inner = cid.startswith(FROM_CODE)
                     calls[cid] = {"version": entry["version"], "model": msg.get("model") or "?",
                                   "surface": entry.get("entrypoint") or "?", "kind": kind,
-                                  "tool": block.get("name") or "?", "flag": flag, "chars": None}
+                                  "tool": tool, "flag": flag, "chars": None,
+                                  "mode": "Code" if inner or tool in CODE else "", "inner": inner,
+                                  "day": entry["timestamp"][:10]}
                 elif block.get("type") == "tool_result":
                     call = calls.get(block.get("tool_use_id"))
                     if call is not None and call["chars"] is None:
@@ -134,12 +144,18 @@ def scan(days, home):
             unreadable += 1
             continue
         for c in calls:
-            g = groups[(c["model"], c["surface"], c["kind"], c["flag"], c["version"])]
+            # key: model, surface, kind, flag, version, mode, day
+            g = groups[(c["model"], c["surface"], c["kind"], c["flag"], c["version"], c["mode"], c["day"])]
             g["calls"] += 1
             g["tools"][c["tool"]] += 1
-            if c["tool"] in SHELL and c["chars"] is not None:
+            # calls made inside code only count in the tool mix; the REPL output carries their result
+            if c["tool"] in OUTPUT and not c["inner"] and c["chars"] is not None:
                 g["shell"].append(c["chars"])
     return groups, len(paths), unreadable
+
+
+def label(model, mode):
+    return f"{model} +Code" if mode else model
 
 
 def merge(groups, key_of):
@@ -166,21 +182,61 @@ def high_level(s):
     return s["large"] >= LEVEL_LARGE and s["search"] + s["edit"] < MIX_MIN
 
 
+def is_step(old, new):
+    """Outputs at least doubled; mix = search+edit at most halved (if comparable)."""
+    if old["mean"] <= 0 or new["mean"] < STEP_FACTOR * old["mean"]:
+        return None
+    before, after = old["search"] + old["edit"], new["search"] + new["edit"]
+    return before >= MIX_MIN and after <= MIX_DROP * before
+
+
 def find_steps(groups, min_calls):
-    """Compare neighbouring versions within the same model, surface, kind and field."""
+    """Compare versions within the same model, surface, kind, field and mode.
+
+    Neighbouring versions first. Without such a step, also the first version
+    of the period as a base: a slow rise over several versions (each step
+    below the factor) shows up there. Yields (line, old_v, old, new_v, new,
+    mix, slow).
+    """
+    by_version = merge(groups, lambda k: k[:6])
+    lines = collections.defaultdict(list)
+    for key, g in by_version.items():
+        s = stats(g)
+        if s["calls"] >= min_calls and s["n"] >= min_calls / 4:
+            lines[(key[0], key[1], key[2], key[3], key[5])].append((key[4], s))
+    for key in sorted(lines):
+        rows = sorted(lines[key], key=lambda r: version_key(r[0]))
+        neighbour = False
+        for (old_v, old), (new_v, new) in zip(rows, rows[1:]):
+            mix = is_step(old, new)
+            if mix is not None:
+                neighbour = True
+                yield key, old_v, old, new_v, new, mix, False
+        if neighbour or len(rows) < 3:
+            continue
+        base_v, base = rows[0]
+        for new_v, new in rows[2:]:
+            mix = is_step(base, new)
+            if mix is not None:
+                yield key, base_v, base, new_v, new, mix, True
+                break
+
+
+def find_day_steps(groups, min_calls):
+    """Same version, later day: outputs at least doubled against its first day."""
     lines = collections.defaultdict(list)
     for key, g in groups.items():
         s = stats(g)
         if s["calls"] >= min_calls and s["n"] >= min_calls / 4:
-            lines[key[:4]].append((key[4], s))
+            lines[key[:6]].append((key[6], s))
     for key in sorted(lines):
-        rows = sorted(lines[key], key=lambda r: version_key(r[0]))
-        for (old_v, old), (new_v, new) in zip(rows, rows[1:]):
-            if old["mean"] <= 0 or new["mean"] < STEP_FACTOR * old["mean"]:
-                continue
-            before, after = old["search"] + old["edit"], new["search"] + new["edit"]
-            mix = before >= MIX_MIN and after <= MIX_DROP * before
-            yield key, old_v, old, new_v, new, mix
+        rows = sorted(lines[key])
+        first_day, first = rows[0]
+        for day, s in rows[1:]:
+            mix = is_step(first, s)
+            if mix is not None:
+                yield key, first_day, first, day, s, mix
+                break
 
 
 HEAD = (f"{'Aufrufe':>8}{'Shell-Mittel':>13}{'>10k':>6}{'Shell%':>8}{'Lesen%':>8}{'Suchen%':>9}{'Bearb.%':>9}")
@@ -211,9 +267,9 @@ def main():
         print("   keine Werkzeugaufrufe im Zeitraum - N/A")
         return
 
-    print("\n== 1) Je Version und Modell (Shell-Mittel = mittlere Laenge einer Shell-Ausgabe in Zeichen) ==")
+    print("\n== 1) Je Version und Modell (Shell-Mittel = mittlere Laenge einer Shell-Ausgabe in Zeichen; +Code = Code Mode, Rueckgabe von REPL) ==")
     print(f"{'Version':10}{'Modell':28}{HEAD}")
-    total = merge(groups, lambda k: (k[4], k[0]))
+    total = merge(groups, lambda k: (k[4], label(k[0], k[5])))
     hidden = 0
     for key in sorted(total, key=lambda k: (version_key(k[0]), k[1])):
         s = stats(total[key])
@@ -226,36 +282,66 @@ def main():
 
     print("\n== 2) Feld bashFirst (Zuteilung 'Shell zuerst', nur im Auto-Modus protokolliert) ==")
     print(f"{'Version':10}{'Modell':28}{'bashFirst':11}{HEAD}")
-    by_flag = merge(groups, lambda k: (k[4], k[0], k[3]))
+    by_flag = merge(groups, lambda k: (k[4], label(k[0], k[5]), k[3]))
     for key in sorted(by_flag, key=lambda k: (version_key(k[0]), k[1], k[2])):
         s = stats(by_flag[key])
         if s["calls"] >= args.min_calls:
             mark = "  !! NIVEAU" if key[2] == "ja" and high_level(s) else ""
             print(f"{key[0]:10}{key[1]:28}{key[2]:11}{row(s)}{mark}")
 
-    print("\n== 3) Knicke zwischen zwei Versionen (gleiches Modell, gleiche Oberflaeche, gleiche Sitzungsart, gleiches Feld) ==")
+    print("\n== 3) Knicke zwischen zwei Versionen (gleiches Modell, gleiche Oberflaeche, gleiche Sitzungsart, gleiches Feld; ohne Sprung auch gegen die erste Version) ==")
     found = False
-    for key, old_v, old, new_v, new, mix in find_steps(groups, args.min_calls):
+    for key, old_v, old, new_v, new, mix, slow in find_steps(groups, args.min_calls):
         found = True
-        model, surface, kind, flag = key
+        model, surface, kind, flag, mode = key
         if mix and flag == "ja":
-            label = "SHELL-ZUERST"
+            name = "SHELL-ZUERST"
         elif mix:
-            label = "SHELL-STATT-WERKZEUG"
+            name = "SHELL-STATT-WERKZEUG"
         else:
-            label = "SHELL-AUSGABE-KNICK"
-        print(f"!! {label}: {model}, {surface}, {kind}, bashFirst={flag}: {old_v} -> {new_v}: "
+            name = "SHELL-AUSGABE-KNICK"
+        how = f" (schleichend gegen {old_v})" if slow else ""
+        print(f"!! {name}{how}: {label(model, mode)}, {surface}, {kind}, bashFirst={flag}: {old_v} -> {new_v}: "
               f"Shell-Mittel {old['mean']:.0f} -> {new['mean']:.0f} Zeichen ({new['mean'] / old['mean']:.1f}-fach), "
               f"Suchen {old['search']:.0f} -> {new['search']:.0f} %, Bearbeiten {old['edit']:.0f} -> {new['edit']:.0f} % "
               f"({old['n']} / {new['n']} Shell-Ausgaben)")
     if not found:
         print("   kein Knick; ohne zwei vergleichbare Versionen im Zeitraum ist das kein Freispruch (--days erhoehen)")
 
+    print("\n== 4) Je Tag (UTC; Versionen: haeufigste, dahinter Zahl weiterer) ==")
+    print(f"{'Tag':12}{'Modell':28}{'Versionen':16}{HEAD}")
+    by_day = merge(groups, lambda k: (k[6], label(k[0], k[5])))
+    versions = collections.defaultdict(collections.Counter)
+    for k, g in groups.items():
+        versions[(k[6], label(k[0], k[5]))][k[4]] += g["calls"]
+    for key in sorted(by_day):
+        s = stats(by_day[key])
+        if s["calls"] >= args.min_calls:
+            top = versions[key].most_common()
+            vtext = top[0][0] + (f" +{len(top) - 1}" if len(top) > 1 else "")
+            print(f"{key[0]:12}{key[1]:28}{vtext:16}{row(s)}")
+    day_found = False
+    for key, first_day, first, day, s, mix in find_day_steps(groups, args.min_calls):
+        day_found = True
+        model, surface, kind, flag, version, mode = key
+        name = "!! TAGES-KNICK" if mix else "HINWEIS TAGES-ANSTIEG"
+        print(f"{name}: {label(model, mode)}, {surface}, {kind}, bashFirst={flag}, Version {version}: "
+              f"{first_day} -> {day}: Shell-Mittel {first['mean']:.0f} -> {s['mean']:.0f} Zeichen "
+              f"({s['mean'] / first['mean']:.1f}-fach), Suchen {first['search']:.0f} -> {s['search']:.0f} %, "
+              f"Bearbeiten {first['edit']:.0f} -> {s['edit']:.0f} %")
+    if not day_found:
+        print("   kein Tages-Knick innerhalb einer Version")
+
     print("\nLesehilfe: SHELL-ZUERST = Ausgaben mindestens verdoppelt, Suchen und Bearbeiten mindestens halbiert, "
           "Feld bashFirst gesetzt; siehe audit.yaml known_provider_incidents und known_countermeasures. "
           "SHELL-STATT-WERKZEUG = dasselbe ohne das Feld. "
           "SHELL-AUSGABE-KNICK = nur laengere Ausgaben, eigene Arbeitsweise pruefen. "
+          "(schleichend gegen X) = kein einzelner Versionssprung, aber gegen die erste Version des Zeitraums verdoppelt. "
           "NIVEAU in (2) = jede fuenfte Shell-Ausgabe ueber 10.000 Zeichen und kaum Suchen/Bearbeiten, auch ohne Vergleichsversion ein Treiber. Das Feld allein ist kein Befund, erst Knick oder Niveau. "
+          "TAGES-KNICK = gleiche Version, an einem spaeteren Tag mindestens doppelt so lange Ausgaben und Suchen+Bearbeiten mindestens halbiert: "
+          "die Aenderung kam ohne Versionswechsel (Zuteilung vom Anbieter); eine aeltere Version hilft dann nicht. "
+          "TAGES-ANSTIEG = nur laengere Ausgaben bei gleichem Werkzeug-Mix, meist andere Arbeit an dem Tag. "
+          "+Code = Code Mode: gemessen wird die Rueckgabe von REPL; Aufrufe aus dem Code zaehlen nur im Werkzeug-Mix. "
           "Haupt = Hauptsitzung; bei Unteragenten und kleinen Gruppen kann auch ein anderer Auftrag den Knick erklaeren.")
 
 

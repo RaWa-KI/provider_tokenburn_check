@@ -12,6 +12,8 @@ Aggregates the local Codex rollout logs (~/.codex/sessions and
   5. Codex CLI upgrade timeline (correlate behavior changes with updates)
   6. Cache-read share collapse (known provider-side bug class)
   7. needs_follow_up sampling loops in logs_2.sqlite (openai/codex#30086)
+  8. Quota percent per million tokens and early window restarts
+     (rate_limits in the token_count events)
 
 No network, no writes, no secrets. Python 3.10+, needs `pip install zstandard`
 (Debian/Ubuntu: `sudo apt install python3-zstandard`) for the compressed
@@ -62,6 +64,7 @@ def open_any(path):
 
 
 TEST_PAT = re.compile(r"(test|verify|check|lint|build|pytest|vitest|tsc|eslint|smoke|pruef)", re.I)
+RESET_TOLERANCE = 900  # seconds; reset times closer than this are the same quota window
 
 # Guardrail keys that exist in the current Codex config schema and cap
 # context/cost growth. Absence is a finding, not an error.
@@ -97,6 +100,7 @@ def scan(days, home):
         "sessions": 0, "calls": 0, "input": 0, "cached": 0, "output": 0,
         "loop_calls": 0, "loop_input": 0, "test_cmds": 0, "tool_calls": 0})
     model_window = {}  # (model) -> {window: first_day}
+    quota = []  # (timestamp, slot, window_minutes, resets_at, used_percent, tokens, uncached, model)
     for path in paths:
         day = os.path.basename(path)[8:18]
         d = per_day[day]
@@ -114,7 +118,8 @@ def scan(days, home):
                 if "token_count" not in line and "tool_call" not in line and "function_call" not in line and '"model"' not in line:
                     continue
                 try:
-                    pl = json.loads(line).get("payload") or {}
+                    obj = json.loads(line)
+                    pl = obj.get("payload") or {}
                 except Exception:
                     continue
                 t = pl.get("type")
@@ -145,7 +150,73 @@ def scan(days, home):
                     if model and ctx:
                         wins = model_window.setdefault(model, {})
                         wins.setdefault(ctx, day)
-    return per_day, model_window, len(paths), zst_skipped
+                    rl = pl.get("rate_limits")
+                    ts = obj.get("timestamp") or ""
+                    if isinstance(rl, dict) and ts >= cutoff:
+                        for slot in ("primary", "secondary"):
+                            w = rl.get(slot)
+                            if isinstance(w, dict) and isinstance(w.get("used_percent"), (int, float)):
+                                quota.append((ts, slot, w.get("window_minutes"), w.get("resets_at"),
+                                              float(w["used_percent"]), di + do, di - dc + do, model))
+    return per_day, model_window, len(paths), zst_skipped, quota
+
+
+def quota_per_day(events):
+    """Quota percent used per day and window type, against the local tokens.
+
+    Within one window (slot, length, reset time) the rise of used_percent
+    between two events belongs to the tokens of the later event; the first
+    event of a window only sets the start value. Reset times that differ by
+    less than RESET_TOLERANCE belong to the same window (the logs jitter by
+    seconds). Also returns the start days of windows that began before the
+    previous one of the same kind ran out.
+    """
+    canon = {}
+    raw = collections.defaultdict(set)
+    for _ts, slot, minutes, reset, *_ in events:
+        if isinstance(reset, (int, float)):
+            raw[(slot, minutes)].add(reset)
+    starts = collections.defaultdict(list)  # (slot, minutes) -> canonical resets, ascending
+    for sm, values in raw.items():
+        for reset in sorted(values):
+            if starts[sm] and reset - starts[sm][-1] < RESET_TOLERANCE:
+                canon[(sm, reset)] = starts[sm][-1]
+            else:
+                starts[sm].append(reset)
+                canon[(sm, reset)] = reset
+    windows = collections.defaultdict(list)
+    for ev in events:
+        sm = (ev[1], ev[2])
+        windows[(sm, canon.get((sm, ev[3]), ev[3]))].append(ev)
+    per = collections.defaultdict(lambda: {"pct": 0.0, "tok": 0, "unc": 0, "models": collections.Counter()})
+    for evs in windows.values():
+        evs.sort(key=lambda e: e[0])
+        prev = None
+        for ts, _slot, minutes, _resets, used, tok, unc, model in evs:
+            if prev is not None:
+                d = per[(ts[:10], minutes)]
+                d["tok"] += tok
+                d["unc"] += unc
+                d["models"][model or "?"] += tok
+                d["pct"] += max(0.0, used - prev)
+            prev = used if prev is None else max(prev, used)
+    overlap = collections.defaultdict(list)  # minutes -> start days of overlapping windows
+    for (_slot, minutes), ordered in starts.items():
+        if not isinstance(minutes, int):
+            continue
+        for old, new in zip(ordered, ordered[1:]):
+            start_new = new - minutes * 60
+            if start_new < old - RESET_TOLERANCE:
+                overlap[minutes].append(utc(start_new)[:10])
+    return per, overlap
+
+
+def window_name(minutes):
+    return {300: "5 h", 10080: "week"}.get(minutes, f"{minutes} min")
+
+
+def utc(epoch):
+    return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def scan_followup_loops(days, home):
@@ -205,7 +276,7 @@ def main():
         print("Codex folder not found - Codex measurement N/A (Codex not installed, or other folder via --codex-home)")
         return
 
-    per_day, model_window, n_paths, zst_skipped = scan(args.days, home)
+    per_day, model_window, n_paths, zst_skipped, quota = scan(args.days, home)
     if zst_skipped:
         print(f"HINT: {zst_skipped} compressed archive file(s) skipped, module 'zstandard' is missing. Install: 'pip install zstandard' (Windows, macOS, venv) or 'sudo apt install python3-zstandard' (Debian/Ubuntu).")
 
@@ -302,11 +373,49 @@ def main():
             print(f"!! FOLLOW-UP LOOP: {flagged} turns with >=5 true samples in the last 3 days "
                   f"- quota drain suspicion (openai/codex#30086)")
 
+    print("\n== 6) Quota per million tokens (rate_limits in the logs; day in UTC; %/M = quota percent per million local tokens) ==")
+    if not quota:
+        print("   no quota data (rate_limits) in the logs - N/A")
+    else:
+        per_q, overlap = quota_per_day(quota)
+        print(f"{'Day':12}{'Window':>8}{'Quota+%':>9}{'M tok':>9}{'M uncach.':>11}{'%/M':>7}{'%/M uncach.':>13}  Model")
+        series = collections.defaultdict(list)
+        for (day, minutes) in sorted(per_q, key=lambda k: (k[1] or 0, k[0])):
+            d = per_q[(day, minutes)]
+            if d["tok"] < 1e5 and d["pct"] <= 0:
+                continue
+            valid = d["tok"] >= 1e6 and d["pct"] >= 2
+            per_mio = d["pct"] / (d["tok"] / 1e6) if valid else None
+            per_unc = d["pct"] / (d["unc"] / 1e6) if valid and d["unc"] > 0 else None
+            if per_mio is not None:
+                series[minutes].append((day, per_mio))
+            model = d["models"].most_common(1)[0][0] if d["models"] else "?"
+            print(f"{day:12}{window_name(minutes):>8}{d['pct']:>8.1f}%{d['tok'] / 1e6:>9.1f}{d['unc'] / 1e6:>11.2f}"
+                  f"{per_mio if per_mio is not None else float('nan'):>7.2f}"
+                  f"{per_unc if per_unc is not None else float('nan'):>13.2f}  {model}")
+        for minutes, values in sorted(series.items(), key=lambda x: x[0] or 0):
+            if len(values) >= 6:
+                before = sorted(v for _, v in values[:-3])
+                median_before = before[len(before) // 2]
+                recent = sum(v for _, v in values[-3:]) / 3
+                if median_before > 0 and recent > 1.5 * median_before:
+                    print(f"!! QUOTA STEP ({window_name(minutes)}): last 3 days {recent:.2f} %/M vs. median before "
+                          f"{median_before:.2f} %/M ({recent / median_before:.1f}x) - the same tokens cost more quota")
+        for minutes, days in sorted(overlap.items()):
+            print(f"HINT WINDOW OVERLAP ({window_name(minutes)}): {len(days)} time(s) a window began before the previous one "
+                  f"ran out (latest {', '.join(sorted(set(days))[-3:])}) - several accounts or a reset by the vendor; "
+                  f"Quota+% then counts both windows")
+        print("   nan = day with less than 1 M tokens or less than 2 percentage points, too little for a value")
+
     print("\nHow to read: STEP in (1) + window change in (2) = provider side. "
           "STEP without window change = check your own config/workflow. "
           "CACHE STEP = cache collapse (bug class). "
           "Loop% > 5 = check retry/poll loops. "
-          "FOLLOW-UP LOOP = quota drain suspicion (#30086).")
+          "FOLLOW-UP LOOP = quota drain suspicion (#30086). "
+          "QUOTA STEP = the same amount of tokens costs more quota: model weighting, quota shared with the chat app "
+          "or an accounting change, not distinguishable locally (audit.yaml: accounting_change_suspected_unconfirmed, "
+          "shared_quota_pool_across_products). WINDOW OVERLAP = two quota windows active at once (several accounts or an early "
+          "restart, cf. shared_pool_and_model_launch_drain), not a finding on its own.")
 
 
 if __name__ == "__main__":
