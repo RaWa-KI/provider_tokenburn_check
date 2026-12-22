@@ -3,6 +3,11 @@
 Clean-room folder for a **read-only** first-pass audit of local AI coding
 tools (token burn / quota waste).
 
+The audit covers every installed AI coding tool, for example Claude Code,
+Codex, Cursor, GitHub Copilot, Gemini CLI, Grok, Kimi Code or OpenCode
+(full list: `tools_to_consider` in `audit.yaml`). For Codex and Claude Code
+the run also analyses your own logs with one measurement tool each.
+
 ## Start
 
 1. Open your AI coding agent **with this folder (`en/`) as the working

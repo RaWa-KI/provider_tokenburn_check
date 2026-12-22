@@ -3,6 +3,12 @@
 Clean-Room-Ordner für eine **read-only**-Erstprüfung lokaler AI-Coding-Tools
 (Token-Verbrauch / Quota-Verschwendung).
 
+Geprüft werden alle installierten KI-Coding-Werkzeuge, zum Beispiel Claude
+Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Grok, Kimi Code oder
+OpenCode (vollständige Liste: `tools_to_consider` in `audit.yaml`). Für
+Codex und Claude Code wertet der Lauf zusätzlich die eigenen Protokolle mit
+je einem Messwerkzeug aus.
+
 ## Start
 
 1. Öffne deinen AI-Coding-Agenten **mit diesem Ordner (`de/`) als

@@ -19,14 +19,21 @@ Clean-Room-Paket für eine **read-only**-Erstprüfung lokaler AI-Coding-Tools
 Läuft unter Windows, Linux und macOS; benötigt Python 3.10+, PowerShell ist
 optional.
 
-Der Lauf misst zuerst die eigenen Codex-Logs
-(`tools/measure_codex_burn.py`, read-only) und zeigt Knicke in
-Tokens/Call, Cache-Anteil, Kontextfenster und Retry-Schleifen, bevor die
-Checkliste läuft. Für Claude Code misst `tools/measure_claude_burn.py`
-(read-only, ohne Inhalte auszugeben), ob das Modell ganze Dateien über die
-Shell liest und dadurch den Kontext füllt. Die Checkliste führt eine datierte Liste bekannter
-Provider-Verbrauchsbugs (`known_provider_incidents`), die vor jedem Lauf
-per Webrecherche erneuert wird.
+Geprüft werden alle KI-Coding-Werkzeuge, die auf dem Rechner installiert
+sind, zum Beispiel Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI,
+Grok, Kimi Code oder OpenCode (vollständige Liste: `tools_to_consider` in
+`audit.yaml`). Für jedes Werkzeug prüft die Checkliste Einstellungen,
+Startlast, Schleifen und die installierte Version gegen eine datierte Liste
+bekannter Verbrauchsfehler (`known_provider_incidents`), die vor jedem Lauf
+per Webrecherche erneuert wird. Nicht installierte Werkzeuge erscheinen im
+Report als N/A.
+
+Für Codex und Claude Code gibt es zusätzlich je ein Messwerkzeug, das die
+eigenen Protokolle auswertet (read-only, ohne Inhalte auszugeben):
+`tools/measure_codex_burn.py` zeigt Knicke in Tokens/Call, Cache-Anteil,
+Kontextfenster und Retry-Schleifen; `tools/measure_claude_burn.py` zeigt,
+ob das Modell ganze Dateien über die Shell liest und dadurch den Kontext
+füllt. Fehlt eines der beiden Werkzeuge, entfällt nur diese Messung.
 
 `LICENSE` (CC0) gilt für das gesamte Paket.
 
@@ -58,14 +65,21 @@ tools (token burn / quota waste).
 Runs on Windows, Linux and macOS; requires Python 3.10+, PowerShell is
 optional.
 
-The run first measures your own Codex logs
-(`tools/measure_codex_burn.py`, read-only) and flags steps in tokens/call,
-cache share, context window and retry loops before the checklist runs.
-For Claude Code, `tools/measure_claude_burn.py` (read-only, prints no
-contents) measures whether the model reads whole files through the shell and
-fills the context that way.
-The checklist carries a dated list of known provider consumption bugs
+The audit covers every AI coding tool installed on the machine, for example
+Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Grok, Kimi Code or
+OpenCode (full list: `tools_to_consider` in `audit.yaml`). For each tool
+the checklist reviews settings, startup load, loops and the installed
+version against a dated list of known consumption bugs
 (`known_provider_incidents`), refreshed via web research before each run.
+Tools that are not installed show up as N/A in the report.
+
+For Codex and Claude Code there is also one measurement tool each that
+analyses your own logs (read-only, prints no contents):
+`tools/measure_codex_burn.py` flags steps in tokens/call, cache share,
+context window and retry loops; `tools/measure_claude_burn.py` shows
+whether the model reads whole files through the shell and fills the context
+that way. If one of the two tools is missing, only that measurement is
+skipped.
 
 `LICENSE` (CC0) applies to the whole package.
 
