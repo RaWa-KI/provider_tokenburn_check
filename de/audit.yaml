@@ -58,12 +58,12 @@ heuristics:
 inventory_controls:
   - auto_compaction
   - prefill_or_project_doc_caps
-  - parallelism_caps
+  - parallelism_caps   # Standardgrenzen steigen mit Updates (Claude Code 2.1.349: 20 -> 64 gleichzeitige Unteragenten; OpenCode 2.6.0: Verschachtelung 1 -> 2); nur ein selbst gesetzter Deckel zaehlt als OK
   - effort_or_thinking_defaults
   - run_goal_or_session_budgets
   - startup_mcp_plugins_skills
   - tool_output_caps
-  - guardrail_keys_vs_installed_version   # je Tool: JEDER gesetzte Guardrail-/Env-Schluessel gegen Doku/Schema der installierten Version pruefen; entfernt oder umbenannt = DRIFT mit Versionsbeleg (Beispiel: CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION, entfernt in Claude Code v2.1.224, siehe known_provider_incidents)
+  - guardrail_keys_vs_installed_version   # je Tool: JEDER gesetzte Guardrail-/Env-Schluessel gegen Doku/Schema der installierten Version pruefen; entfernt oder umbenannt = DRIFT mit Versionsbeleg (Beispiel: CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION, entfernt in Claude Code v2.1.224, siehe known_provider_incidents; Codex ab 0.175.0: -c/--config gilt nur noch fuer Altschluessel, Guardrails darum in config.toml pruefen)
   - cache_read_ratio_and_misses
   - idle_senders_loops_scheduled_tasks
   - active_billing_path_env_override
@@ -79,6 +79,7 @@ inventory_controls:
   - stop_hook_block_cap   # Blockierende Stop-Hooks halten den Zug am Laufen (Claude: CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, Standard 8, 0 = keine Grenze)
   - shell_first_tool_mix   # Claude Code: liest das Modell ganze Dateien per Shell (cat, type, Get-Content) statt mit Lese-, Such- und Bearbeiten-Werkzeug? Je Version und Modell mit tools/measure_claude_burn.py messen: mittlere Laenge der Shell-Ausgaben, Anteil der Werkzeuge, Feld bashFirst. DRIFT nur bei Meldung SHELL-ZUERST, SHELL-STATT-WERKZEUG oder NIVEAU, das Feld allein genuegt nicht; Empfehlung: known_countermeasures.shell_first
   - model_and_effort_mix_per_day   # Antworten und Tokens je Modell und Aufwand je Tag; teurere Modelle/1-Mio-Fenster als eigene Zeile
+  - saved_limits_after_model_default_switch   # neues Standardmodell uebernimmt gespeicherte Grenzen nicht (Claude Code 2.1.354: Aufwand und Auto-Compact-Fenster von Opus/Sonnet 5.5 gelten nicht fuer 5.6 mit 1-Mio-Fenster); nach einem Modellwechsel /effort und /autocompact je Modell pruefen
 
 measurement:
   # Erst messen, dann deuten: eigene Logs vor Fremdberichten.
@@ -147,7 +148,8 @@ root_causes:
     - fork_subagents_full_history_resend   # Fork erbt ganze Konversation; Status-Poll ~30 s (anthropics/claude-code#105981)
     - unprompted_subagent_swarm   # ein Prompt loest Dutzende Subagenten aus (#113513); Hintergrund-Agent sendet Bericht erneut (#114367)
     - desktop_app_background_sampling   # Desktop-App/Memories verbrauchen ohne Auftrag (openai/codex#19662, #19732, #18699)
-    - self_continuation_after_background_tasks   # Sitzung plant nach jeder Hintergrundaufgabe selbst weiter (z. B. Ultracode)
+    - self_continuation_after_background_tasks   # Sitzung plant nach jeder Hintergrundaufgabe selbst weiter (z. B. Ultracode; Antigravity /btw, google-antigravity/antigravity-cli#2519)
+    - default_subagent_limits_raised   # Standardgrenzen fuer Unteragenten angehoben (Claude Code 2.1.349: 20 -> 64 gleichzeitig; OpenCode 2.6.0: Tiefe 1 -> 2); ohne eigenen Deckel mehr Parallelverbrauch
   provider_side:
     - context_window_grown_without_config_change
     - shell_first_assignment_large_outputs   # Anbieter teilt "Shell zuerst" zu, Modell liest ganze Dateien per Shell; nur mit Messung belegen (anthropics/claude-code#116934)
@@ -160,6 +162,8 @@ root_causes:
     - missing_post_turn_compact_threshold
     - missing_goal_token_budget
     - advisory_cap_treated_as_enforced   # Empfehlung ans Modell (z. B. Workflow-Groesse) faelschlich als erzwungener Deckel verbucht
+    - saved_limits_lost_on_model_default_switch   # gespeichertes Auto-Compact-Fenster oder gespeicherter Aufwand gilt nicht fuer das neue Standardmodell (Claude Code 2.1.354)
+    - guardrail_set_only_via_cli_override   # Guardrail nur per -c/--config gesetzt; Codex nimmt dort ab 0.175.0 nur noch Altschluessel an
   measurement_gaps:
     - context_pct_confused_with_quota_balance
     - cache_reads_treated_as_free
@@ -167,6 +171,8 @@ root_causes:
     - billing_path_confusion_api_key_env_override   # z. B. ANTHROPIC_API_KEY gesetzt = API-Abrechnung statt Plan-Kontingent
     - vendor_side_counting_not_locally_visible   # App-Chat, Cloud, Abostufe und Zaehlweise des Herstellers sind lokal nicht sichtbar
     - account_or_plan_tier_change_looks_like_drain   # Kontowechsel oder kleinere Abostufe wirkt wie Mehrverbrauch; Stufe ausweisen (z. B. claude auth status)
+    - shared_quota_pool_across_products   # Chat-App und Coding-Agent teilen ein Kontingent (ChatGPT und Codex seit Dezember 2026); Verbrauch ausserhalb des Agenten sieht lokal wie Drain aus
+    - vendor_usage_display_overcount   # Anzeige des Herstellers zaehlt zu hoch (Claude Code /usage vor 2.1.354 zwei- bis dreifach); Vergleiche ueber die Fix-Version hinweg sind verzerrt
 
 report_style:
   audience: endnutzerin_ohne_technik_hintergrund
@@ -311,8 +317,8 @@ known_provider_incidents:
   - date: "2026-08"
     tool: claude-code
     pattern: guardrail_key_removed   # CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION (200er-Subagenten-Deckel) in v2.1.224 entfernt und no-op; gesetzte Schluessel gegen die installierte Version pruefen (guardrail_keys_vs_installed_version)
-    refs: ["code.claude.com/docs/en/env-vars"]
-    status: "entfernt; wirksamer Ersatz: CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS (Default 20)"
+    refs: ["code.claude.com/docs/en/env-vars", "anthropics/claude-code CHANGELOG 2.1.349"]
+    status: "entfernt; wirksamer Ersatz: CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, Standard seit v2.1.349 (2026-12-16) 64 statt 20 (32 bei hoechstens 4 GB Speicher)"
   - date: "2026-03"
     tool: claude-code
     pattern: cache_ttl_regression   # Prompt-Cache-TTL still von 1h auf 5min zurueckgefallen; 20-32 % Kosteninflation, Pausen >5min erzwingen volle Neuerstellung
@@ -342,7 +348,7 @@ known_provider_incidents:
     tool: claude-code
     pattern: fork_subagent_transcript_resend   # agent_summary sendet volles Transkript je Hintergrund-Agent etwa alle 30 s; Fork-Subagenten erben die ganze Konversation (Default an seit v2.1.302)
     refs: ["anthropics/claude-code#105981", "anthropics/claude-code#104358"]
-    status: "offen; Gegenmassnahmen: CLAUDE_CODE_FORK_SUBAGENT=0, Subagent-Modell/Effort begrenzen"
+    status: "#105981 am 2026-11-29 als Duplikat geschlossen, Behebung in der Aenderungsliste nicht belegt; #104358 nicht geplant (2026-12-08); Gegenmassnahmen: CLAUDE_CODE_FORK_SUBAGENT=0, Subagent-Modell/Effort begrenzen"
   - date: "2026-10"
     tool: claude-code
     pattern: agents_sdk_harness_metering   # Dritthersteller-Harnesses und Agents SDK verbrauchen das 5h-Limit schneller als Claude Code
@@ -357,19 +363,74 @@ known_provider_incidents:
     tool: claude-code
     pattern: unprompted_subagent_swarm   # ein gewoehnlicher Prompt loest 30-40 Subagenten aus (>60 % des Wochenlimits); Hintergrund-Agent sendet fertigen Bericht erneut
     refs: ["anthropics/claude-code#113513", "anthropics/claude-code#114367"]
-    status: gemeldet
+    status: "#113513 am 2026-12-05 als Duplikat geschlossen, #114367 offen (Stand 2026-12-22)"
   - date: "2026-12"
     tool: gemini-cli
     pattern: post_reset_quota_drain_dezember   # 64 % der Wochenquota in ~20h nach Reset 01.12.; ploetzliche Erschoepfung unter v2.37.0
-    refs: ["discuss.ai.google.dev/t/208320", "discuss.ai.google.dev/t/209184"]
+    refs: ["discuss.ai.google.dev/t/208320", "discuss.ai.google.dev/t/209184", "discuss.ai.google.dev/t/208084"]
     status: gemeldet
   - date: "2026-12-13"
     tool: claude-code
-    pattern: shell_first_large_outputs   # seit 2.1.346 liest Opus 5.5 im Auto-Modus ganze Dateien per Shell statt mit Lese- und Suchwerkzeug; Shell-Ausgaben 3-7x laenger, Kontext waechst je Aufruf ~2,4x schneller, Sitzungsende nach 78 statt 225 Aufrufen (Meldung, VS Code unter Windows). Merkmal im Protokoll: Anhang auto_mode mit bashFirst=true; das Feld gab es schon vorher ohne diese Folgen. Nicht belegt: was in 2.1.346 geaendert wurde
+    pattern: shell_first_large_outputs   # seit 2.1.346 liest Opus 5.5 im Auto-Modus ganze Dateien per Shell statt mit Lese- und Suchwerkzeug; Shell-Ausgaben 3-7x laenger, Kontext waechst je Aufruf ~2,4x schneller, Sitzungsende nach 78 statt 225 Aufrufen (Meldung, VS Code unter Windows). Folgemeldungen aus Kommandozeile, Desktop-App, Linux und macOS: Knick je Oberflaeche und Konto zwischen 2.1.345 und 2.1.353, auch 2.1.347 bis 2.1.353 betroffen; gleiche Befehle liefern gleich viel, das Modell schreibt laengere, verkettete Befehle und gibt mehr ganze Dateien aus. Merkmal im Protokoll: Anhang auto_mode mit bashFirst=true; das Feld gab es schon vorher ohne diese Folgen. Nicht belegt: was geaendert wurde
     refs: ["anthropics/claude-code#116934"]
-    status: "offen, vom Anbieter nicht bestaetigt (Stand 2026-12-14); Messung: tools/measure_claude_burn.py, Gegenmassnahmen: known_countermeasures.shell_first"
+    status: "offen, vom Anbieter nicht bestaetigt (Stand 2026-12-22); Aenderungsliste bis 2.1.355 nennt keine Behebung; Rueckweg in der Meldung: 2.1.339; Messung: tools/measure_claude_burn.py, Gegenmassnahmen: known_countermeasures.shell_first"
   - date: "2026-12-08"
-    tool: "cursor, grok, kimi-code, opencode, continue, aider"
+    tool: "cursor, grok"
+    pattern: provider_slowdown_usage_spike   # Grok Bot: gleicher Tagesauftrag mit weniger Suchen brauchte bis doppelt so lange und kostete +22 statt +8 Prozentpunkte Wochenkontingent
+    refs: ["forum.cursor.com/t/180230"]
+    status: "Verlangsamung vom Anbieter bestaetigt (2026-12-08), Mehrverbrauch nicht erklaert"
+  - date: "2026-12-09"
+    tool: codex
+    pattern: config_override_flag_restricted   # ab 0.175.0 sind -c/--config veraltet und nur noch fuer Altschluessel erlaubt; nur so gesetzte Guardrails greifen womoeglich nicht (ab 0.179.0 Warnung je Start)
+    refs: ["openai/codex release rust-v0.175.0", "openai/codex#65357", "openai/codex#68347"]
+    status: "wirksam ab 0.175.0; Guardrails in ~/.codex/config.toml pruefen (tools/measure_codex_burn.py Abschnitt 3); die 9 Schluessel stehen unveraendert im Schema rust-v0.179.0"
+  - date: "2026-12-10"
+    tool: gemini-cli
+    pattern: byok_billing_across_account_switch   # Antigravity: gespeicherter eigener API-Schluessel rechnet nach Kontowechsel weiter ueber die API ab, die Kontingentanzeige bleibt bei 100 %
+    refs: ["google-antigravity/antigravity-cli#2451"]
+    status: gemeldet
+  - date: "2026-12-12"
+    tool: gemini-cli
+    pattern: background_continue_loop   # Antigravity /btw: wandert ein Befehl in den Hintergrund, speist die CLI endlos "Continue" ein
+    refs: ["google-antigravity/antigravity-cli#2519"]
+    status: gemeldet
+  - date: "2026-12-14"
+    tool: codex
+    pattern: shared_pool_and_model_launch_drain   # Dezember: ChatGPT und Codex teilen ein Kontingent (Plus, Pro, Business; Chat und Work zusammengelegt), dazu Start von GPT-6.3 Astra; Meldungen: Wochenkontingent in Stunden leer, Wochenfenster frueher neu gestartet, Kontingentverbrauch je Token wie GPT-6.2 statt dokumentiert etwa 0,33x
+    refs: ["openai/codex#67784", "openai/codex#68137", "openai/codex#67942", "openai/codex#69340", "openai/codex#67899"]
+    status: "gemeldet, von OpenAI nicht bestaetigt (Stand 2026-12-22); gemeinsamer Topf laut Fachpresse, Anbietertext nicht gefunden"
+  - date: "2026-12-15"
+    tool: claude-code
+    pattern: fixed_resend_and_idle_compaction_bugs   # behoben: 2.1.348 Auto-Modus hinter Gateway sendete eine Nachricht bis zu 13-mal; 2.1.349 macOS mit zugeklapptem Deckel sendete bei jedem Aufwachen dieselbe lange Anfrage erneut (Verbrauch ueber Nacht); 2.1.353 Leerlauf-Kuerzung lief nach jeder Pause erneut
+    refs: ["anthropics/claude-code CHANGELOG 2.1.348, 2.1.349, 2.1.353"]
+    status: "behoben; aeltere installierte Version = DRIFT (installed_version_per_surface_vs_changelog)"
+  - date: "2026-12-16"
+    tool: codex
+    pattern: persistent_cache_miss_on_resume   # erste Anfrage nach einem Tag Pause im Mittel 6,4 % gecacht statt 98,3 % nach kurzer Pause, trotz angekuendigtem Dauer-Cache fuer angemeldete Nutzer
+    refs: ["openai/codex#68640"]
+    status: gemeldet
+  - date: "2026-12-16"
+    tool: opencode
+    pattern: rejected_reasoning_resend   # Responses-Adapter sendet vom Anbieter verworfene Reasoning-Elemente (prefix_mismatch) bei jeder Folgeanfrage erneut; im Test 1,8 MB siebenmal; Abrechnung unklar
+    refs: ["anomalyco/opencode#71773"]
+    status: gemeldet
+  - date: "2026-12-17"
+    tool: opencode
+    pattern: default_limits_changed   # v2.6.0: Unteragenten duerfen standardmaessig eigene Unteragenten starten (Tiefe 1 -> 2); Auto-Compact fuer 1-Mio-Claude-Modelle bei etwa 367.000 statt 850.000 Tokens, Fenster auf 432.000 begrenzt; Console-Vorgaben fuer compaction und tool_output wirken automatisch (eigene Config hat Vorrang)
+    refs: ["anomalyco/opencode release v2.6.0"]
+    status: "wirksam ab v2.6.0; Verschachtelungstiefe pruefen (parallelism_caps)"
+  - date: "2026-12-21"
+    tool: claude-code
+    pattern: model_default_switch_drops_saved_limits   # v2.1.354: Opus 5.6 und Sonnet 5.6 werden Standard (1 Mio Kontext), gespeicherte 5.5-Auswahl wandert auf 5.6; gespeicherter Aufwand und Auto-Compact-Fenster von 5.5 gelten nicht weiter, Aufwand startet bei medium
+    refs: ["anthropics/claude-code CHANGELOG 2.1.354"]
+    status: "wirksam ab v2.1.354; nach dem Wechsel /autocompact und /effort je Modell erneut setzen (saved_limits_after_model_default_switch)"
+  - date: "2026-12-21"
+    tool: claude-code
+    pattern: usage_display_overcount   # /usage zeigte Token-Summen zwei- bis dreimal zu hoch; seit v2.1.354 zaehlt jede Antwort einmal, gespeicherte Summen werden fuer Tage mit vorhandenen Protokollen korrigiert
+    refs: ["anthropics/claude-code CHANGELOG 2.1.354"]
+    status: "behoben in v2.1.354; /usage-Vergleiche ueber diese Version hinweg sind verzerrt (vendor_usage_display_overcount)"
+  - date: "2026-12-22"
+    tool: "github-copilot-chat, kimi-code, continue, aider"
     pattern: keine_aktuellen_verbrauchs_bug_meldungen_gefunden
     refs: []
     status: keine_befunde
@@ -401,15 +462,19 @@ known_countermeasures:
           kein erzwungener Deckel; Wirkung nachmessen.
       - version_pruefen_und_zurueckstellen: >
           Version je Oberflaeche pruefen (claude --version; in VS Code die
-          Versionsnummer der Erweiterung). Zeigt die Messung den Knick beim
-          Wechsel auf 2.1.346, auf 2.1.345 zurueckstellen, nicht pauschal
-          auf noch aeltere Versionen: in der Kommandozeile "claude install
-          2.1.345", in VS Code ueber "Bestimmte Version installieren" der
+          Versionsnummer der Erweiterung). Der Knick liegt je Oberflaeche
+          und Konto zwischen 2.1.345 und 2.1.353; ein Update allein behebt
+          ihn nicht (Aenderungsliste bis 2.1.355 ohne Behebung, Stand
+          2026-12-22). Auf die letzte unauffaellige Version aus der eigenen
+          Messung zurueckstellen, nicht pauschal auf noch aeltere (die
+          Meldung nennt 2.1.339): in der Kommandozeile "claude install
+          <Version>", in VS Code ueber "Bestimmte Version installieren" der
           Erweiterung. Automatische Updates solange aussetzen
           (DISABLE_AUTOUPDATER=1 bzw. Auto-Update der Erweiterung aus) und
           danach wieder einschalten, weil sonst Sicherheitsupdates fehlen.
-          Liegt der Knick bei einer anderen Version, gilt die letzte
-          unauffaellige aus der eigenen Messung.
+          Aeltere Versionen haben spaeter behobene Verbrauchsfehler wieder
+          (known_provider_incidents, fixed_resend_and_idle_compaction_bugs);
+          das gegen den Gewinn abwaegen.
       - ausgabe_deckel_senken: >
           In ~/.claude/settings.json bashOutputMaxChars senken, z. B. auf
           10000 (Standard 30000, erlaubt 4000 bis 128000, ab Version
@@ -421,6 +486,8 @@ known_countermeasures:
           Fuer lange Sitzungen ein Modell waehlen, das in der eigenen
           Messung unauffaellig ist (Abschnitt 2, gleiches Feld vergleichen).
           Im Beispiel war das Sonnet 5.5; Fable 5.2 nur ohne das Feld.
+          Opus 5.6 und Sonnet 5.6 (Standard seit 2.1.354) sind im Beispiel
+          nicht gemessen; vor einer Empfehlung selbst nachmessen.
           Preis und Kontingent des Modells beachten und in einer neuen
           Sitzung wechseln, nicht mittendrin.
       - zusatz_eigener_hook: >
