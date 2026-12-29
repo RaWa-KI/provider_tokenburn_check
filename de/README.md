@@ -1,5 +1,7 @@
 # Providercheck (Deutsch)
 
+[Änderungsverlauf auf GitHub](https://github.com/RaWa-KI/provider_tokenburn_check/blob/main/CHANGELOG.md#deutsch)
+
 Clean-Room-Ordner für eine **read-only**-Erstprüfung lokaler AI-Coding-Tools
 (Token-Verbrauch / Quota-Verschwendung).
 

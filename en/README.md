@@ -1,5 +1,7 @@
 # Providercheck (English)
 
+[Changelog on GitHub](https://github.com/RaWa-KI/provider_tokenburn_check/blob/main/CHANGELOG.md#english)
+
 Clean-room folder for a **read-only** first-pass audit of local AI coding
 tools (token burn / quota waste).
 

@@ -2,6 +2,8 @@
 
 ## Deutsch
 
+[Was ist neu?](CHANGELOG.md#deutsch) · [English](#english)
+
 Clean-Room-Paket für eine **read-only**-Erstprüfung lokaler AI-Coding-Tools
 (Token-Verbrauch / Quota-Verschwendung).
 
@@ -49,6 +51,8 @@ die eigene KI die Meldung schreiben lässt, steht in
 ---
 
 ## English
+
+[What's new?](CHANGELOG.md#english) · [Deutsch](#deutsch)
 
 Clean-room package for a **read-only** first-pass audit of local AI coding
 tools (token burn / quota waste).
@@ -114,6 +118,7 @@ copy-paste prompt that lets your own AI write the report.
 
 | Funktion (Nutzersicht) | Pruefbefehl | zuletzt gemessen | Status |
 |---|---|---|---|
+| Modellvererbung bei Helfern, Workflows und Fachrollen prüfen | `git grep -n subagent_model_inheritance -- de/audit.yaml en/audit.yaml de/STARTPROMPT.md en/STARTPROMPT.md` | 2026-12-29, Strukturvergleich beider Sprachfassungen mit elf Werkzeugen und vier möglichen Bewertungen bestanden | gilt |
 | Eigenen Token-Burn aus Codex-Logs messen: Tages-Trend mit Knick, Cache-Anteil-Knick (Cache-Kollaps), Kontextfenster-Historie, Retry-Schleifen, needs_follow_up-Schleifen (logs_2.sqlite), fehlende Guardrail-Keys, CLI-Upgrades | `python -B de/tools/measure_codex_burn.py --days 30` [zeit=120] | 2026-12-22, Lauf de+en gruen, 9 Guardrail-Keys gegen Schema rust-v0.179.0 abgeglichen (keiner entfernt oder umbenannt); 2026-12-08, Funktionsnachweis gruen: Knick-Erkennung, Fenster-Historie, Cache- und needs_follow_up-Auswertung korrekt; unter Linux (Ubuntu 24.04, python3) gruen inkl. CODEX_HOME/--codex-home und N/A-Meldungen bei fehlenden Logs, Config oder Releases-Ordner; 2026-12-08 Kommentar-Falle bei Guardrail-Keys behoben: nur aktive Zuweisungen zaehlen (zeilenverankert, kein `#`-Kommentar, keine Praefix-Kollision), Testfaelle de+en gruen, Echtlauf zeigt async_compaction korrekt als fehlend | gilt |
 | Treiber "Shell zuerst" an Claude-Code-Protokollen erkennen: je Version und Modell mittlere Laenge der Shell-Ausgaben, Anteil Shell/Lesen/Suchen/Bearbeiten, Feld bashFirst, Knick zwischen Versionen und dauerhaft hohes Niveau | `python -B de/tools/measure_claude_burn.py --days 30` [zeit=300] | 2026-12-22, unter Windows de+en gruen, Versionsknicke weiter erkannt; 2026-12-14, unter Windows de+en gruen: Knick 2.1.345 -> 2.1.346 bei Opus 5.5 in VS Code erkannt (1.436 -> 5.584 Zeichen), Sonnet 5.5 ohne Meldung, N/A-Meldung bei fehlenden Protokollen; Linux/macOS nicht gemessen | gilt |
 | Claude Code: Aenderung ohne einzelnen Versionssprung erkennen: schleichender Anstieg gegen die erste Version des Zeitraums, TAGES-KNICK je Tag in derselben Version (nur laengere Ausgaben ohne Mix-Verschiebung = Hinweis TAGES-ANSTIEG), Code Mode: Rueckgabe von REPL als Ausgabe, Aufrufe aus dem Code nur im Werkzeug-Mix | `python -B de/tools/measure_claude_burn.py --days 30` [zeit=300] | 2026-12-22, synthetische Testdaten de+en gruen (schleichend 2.1.10 -> 2.1.12 bei Einzelschritten von 1,36- bis 1,5-fach, TAGES-KNICK, TAGES-ANSTIEG, +Code-Mittel 5000 statt der 20000 Zeichen der inneren Aufrufe); Echtlauf de+en gruen | gilt |
