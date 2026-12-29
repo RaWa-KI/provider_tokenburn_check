@@ -60,7 +60,8 @@ inventory_controls:
   - auto_compaction   # auch pruefen, ob die gesetzte Grenze unter dem Fenster JEDES genutzten Modells liegt: eine Grenze ueber dem Fenster wirkt nicht (tools/measure_codex_burn.py Abschnitt 3 und 7)
   - absolute_history_per_answer   # mitgeschickte Tokens je Antwort absolut, nicht nur in Prozent des Fensters: bei 1-Mio-Fenstern ist eine Kuerzung bei 40 % rechnerisch OK und der Verlauf trotzdem der groesste Verbraucher; dann Heuristik OK melden UND den Treiber nennen
   - speed_tier_priority_mode   # Schnell-/Priority-Modus als Standard gesetzt (Codex service_tier = priority/fast/ultrafast)? Faktor je Modell und Tarif auf der aktuellen Preisseite nachlesen; ist er bewusst gewaehlt: OK mit Vermerk, keine Empfehlung
-  - wait_polls_on_running_commands   # Aufrufe, die nur nachfragen, ob ein eigener Befehl fertig ist, senden den ganzen Verlauf mit; getrennt von Warten auf Unteragenten ausweisen (tools/measure_codex_burn.py Abschnitt 7)
+  - kimi_step_limits
+  - wait_polls_on_running_commands   # Abschnitt 7 getrennt nach Befehlen und Helfern auswerten.
   - prefill_or_project_doc_caps
   - parallelism_caps   # Standardgrenzen steigen mit Updates (Claude Code 2.1.349: 20 -> 64 gleichzeitige Unteragenten; OpenCode 2.6.0: Verschachtelung 1 -> 2); nur ein selbst gesetzter Deckel zaehlt als OK
   - effort_or_thinking_defaults
@@ -107,7 +108,7 @@ measurement:
     - quota_percent_per_million_tokens # Abschnitt 6: Kontingent-Prozent je Mio Tokens je Tag und Fenster (rate_limits.*.used_percent in token_count, Anstieg nur innerhalb desselben Fensters); KONTINGENT-KNICK = letzte 3 Tage ueber 1,5x Median davor; Fenster-Ueberlappung nur als Hinweis
     - compact_limit_vs_window          # Abschnitt 3: GRENZE WIRKUNGSLOS (Grenze nicht unter dem Fenster) oder GRENZE SPAET (ueber 80 %)
     - speed_tier_set                   # Abschnitt 3: HINWEIS SCHNELLMODUS, nur die Einstellung, kein Verbrauchsbeleg
-    - wait_poll_share                  # Abschnitt 7: Anteil der Tokens fuer reines Warten, Befehle und Unteragenten getrennt; WARTE-ABFRAGEN ab 10 %
+    - wait_poll_share   # Zugeordnete Eingabe, keine gemessene Einsparung.
     - observed_compaction_level        # Abschnitt 7: Verlauf vor der Kuerzung je Modell und Fenster; SPAETE KUERZUNG ueber 80 %
     - include_subagent_and_workflow_logs # Unteragenten/Workflows liegen in Unterordnern (subagents/, subagents/workflows/); ohne sie fehlt ueber die Haelfte
     - dedupe_message_ids               # dieselbe Nachrichten-Kennung in mehreren Bloecken: je Kennung einmal, mit hoechstem Wert zaehlen
@@ -246,6 +247,22 @@ root_causes:
     - shared_quota_pool_across_products   # Chat-App und Coding-Agent teilen ein Kontingent (ChatGPT und Codex seit Dezember 2026); Verbrauch ausserhalb des Agenten sieht lokal wie Drain aus
     - vendor_usage_display_overcount   # Anzeige des Herstellers zaehlt zu hoch (Claude Code /usage vor 2.1.354 zwei- bis dreifach); Vergleiche ueber die Fix-Version hinweg sind verzerrt
 
+kimi_step_limits:
+  - Prüfe bei Kimi Code in der installierten Version [loop_control] in ~/.kimi-code/config.toml und wirksame Prozessvorgaben.
+  - max_attempts_per_step begrenzt Versuche je Schritt, max_steps_per_turn die Schritte je Zug. Prüfe KIMI_LOOP_MAX_ATTEMPTS_PER_STEP und KIMI_LOOP_MAX_STEPS_PER_TURN auf Vorrang.
+  - Fehlt die wirksame Zuggrenze oder ist sie 0, sind die Schritte unbegrenzt. Vergleiche abgeschlossene Schritte pro Zug mit dem gewünschten Umfang. Eine fehlende Grenze allein ist kein Fehler.
+  - Nur bei belegtem Bedarf für kurze Aufgaben eine passende Grenze je Prozess vorschlagen. Auf vorzeitigen Abbruch hinweisen und bei vergleichbarer Arbeit vollständiges Ergebnis und Schrittzahl prüfen.
+  - https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md
+
+finding_details:
+  applicability: Prüfe Installation, Oberfläche, Version, wirksame Konfiguration und tatsächliche Nutzung. Erhalte bewusste Entscheidungen und Ausnahmen.
+  evidence: Erkläre Befund und Ursache getrennt. Nenne lokale Belege, Zeitraum, Vergleich und Wirkung. Kennzeichne fehlende Messwerte und Schätzungen. Keine Kausalität aus zeitlicher Nähe ableiten.
+  source: Verlinke je Empfehlung die passende Herstellerseite direkt. Bei relevanten Änderungen zusätzlich Version, Änderung und direkten Changelog-Link nennen. Ohne belegte Anwendbarkeit keine Änderung empfehlen.
+  action: Zeige den bisherigen und vorgeschlagenen Wert samt Datei und kopierfertigem, minimalem Beispiel im passenden Format. Bei Bedienoptionen den genauen Weg nennen. Keine fremden Werte überschreiben oder Geheimnisse ausgeben.
+  tradeoff: Nenne den erwarteten Nutzen und konkrete mögliche Nachteile oder begründe, warum keine bekannt sind.
+  verification: Beschreibe je Empfehlung, wie die Wirkung bei vergleichbarer Nutzung geprüft wird und woran Erfolg und unerwünschte Folgen erkennbar sind.
+  selection: Nutze die Bausteine nur bei passendem Beleg. Für öffentliche Changelog-Vorschläge zusätzlich Nachweis, konkreten Anbietermechanismus, beeinflussbare Einstellung oder Gegenmaßnahme und nicht trivialen Erkenntnisgewinn verlangen.
+
 report_style:
   audience: endnutzerin_ohne_technik_hintergrund
   # Die Zusammenfassung ganz oben ist die eigentliche Ausgabe fuer die
@@ -291,7 +308,8 @@ report_required:
   - controls_table  # tool, control, live, heuristic, status, evidence
   - subagent_model_inheritance  # je Anbieter und Helferart nach gleichnamigem Abschnitt
   - root_causes_yes_or_unknown
-  - top_5_fixes_recommendations_only   # je Empfehlung: Was/Warum/Was-tun/Wirkung, siehe report_style.empfehlungen
+  - top_5_fixes_recommendations_only   # Höchstens fünf belegte Empfehlungen, auch null möglich.
+  - finding_details
   - fix_prompt   # kopierfertiger Prompt fuer die eigene KI, siehe report_style.fix_prompt; zusaetzlich als evidence/fix-prompt.md
   - self_check_ergebnis   # Ergebnis des Selbstchecks aus evidence_and_self_check, je Punkt kurz belegt
   - not_verified
@@ -307,6 +325,7 @@ evidence_and_self_check:
     - "beruehrt ein Vorschlag eine vorhandene eigene Regel, diese Regel nennen und ihre Ergaenzung vorschlagen, keine zweite daneben"
     - "jeder Fix im fix_prompt traegt sein Abnahmekriterium: woran die ausfuehrende KI erkennt, dass der Fix wirkt (Schluessel jetzt gesetzt, Version mindestens X, Messwert erneut erhoben und besser)"
   self_check_vor_report:
+    - "Jede Empfehlung erfüllt finding_details. Unbelegte Vorschläge auch aus dem Änderungsprompt ausschließen."
     - "jeder DRIFT hat einen Beleg (Datei+Wert, Messung oder Quelle mit Datum)"
     - "jede Empfehlung hat einen belegten Befund als Anker"
     - "kein Fix ohne Abnahmekriterium"
@@ -609,10 +628,8 @@ known_countermeasures:
       Knick, Suchen und Bearbeiten kommen wieder vor.
 
   wait_polling:
-    nur_bei: "Meldung WARTE-ABFRAGEN in tools/measure_codex_burn.py Abschnitt 7"
-    was_ist_los: >
-      Waehrend ein Befehl laeuft, fragt die KI immer wieder nach, ob er
-      fertig ist. Jede Nachfrage schickt das ganze bisherige Gespraech mit.
+    hinweis: Abschnitt 7 erfasst auch das erste Abholen eines Ergebnisses. Prüfe Wiederholungen am selben Vorgang und trenne lokale Überwachung von Anbieterfunktionen. Der Anteil allein belegt weder vermeidbare Kosten noch eine Ursache und rechtfertigt keine Änderung.
+    nur_bei: Wiederholte, vermeidbare Kurzabfragen für denselben laufenden Befehl sind belegt und widersprechen der beabsichtigten Arbeitsweise.
     optionen:
       - warteregel_ergaenzen: >
           In die eigenen Anweisungen (Codex: ~/.codex/AGENTS.md) oder in eine
@@ -621,7 +638,7 @@ known_countermeasures:
           nicht im Sekundentakt nachfragen." Vorher pruefen, dass die Datei
           unter project_doc_max_bytes bleibt. Eine Bitte an das Modell, kein
           erzwungener Deckel.
-    abnahme: "Nach 7 Tagen erneut messen (--days 7): Anteil unter 10 %, kaum noch Aufrufe unter 10 Sekunden Wartezeit."
+    abnahme: Bei vergleichbaren Befehlen weniger Wiederholungen und vollständige Ergebnisse prüfen.
   late_compaction:
     nur_bei: "Meldung GRENZE WIRKUNGSLOS, GRENZE SPAET, SPAETE KUERZUNG (Codex) oder GROSSER VERLAUF (Claude Code), bei anderen Werkzeugen ein gemessener Verlauf ueber 80 % des Fensters"
     was_ist_los: >

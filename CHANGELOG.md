@@ -4,88 +4,42 @@
 
 ## Deutsch
 
-### 2026-12-29
+### 29.12.2026
 
-**Welches Modell nutzen deine Helfer?** Die Checkliste prüft für elf
-KI-Coding-Werkzeuge, wann Helfer das Modell der Hauptsitzung übernehmen.
-Der Bericht unterscheidet allgemeine Helfer, Workflow-Schritte und
-Fachrollen. Er zählt Helferläufe und Modellantworten getrennt.
+- [Claude Code](https://code.claude.com/docs/en/sub-agents), [Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents) und [OpenCode](https://opencode.ai/docs/agents/) können das Modell der Hauptsitzung für Unteragenten übernehmen. Eigene Modellvorgaben für Helfer begrenzen diese Übernahme. Seit Claude Code [2.1.251](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21251) haben ausdrückliche Zuweisungen Vorrang vor dem Helferstandard. Seit [2.1.257](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21257) lässt sich der Standard auch erzwingen.
+- **[Claude Code](https://code.claude.com/docs/en/model-config)** – Die Umgebungsvariable `CLAUDE_CODE_AUTO_COMPACT_WINDOW` kann die in der Oberfläche gewählte Fenstergröße für die automatische Zusammenfassung übersteuern.
 
-Wenn du für die Hauptsitzung ein bestimmtes Modell wählst, prüft das Audit
-gesondert, ob die Helfer es ebenfalls verwenden sollen. Fehlen Belege,
-bleibt die Zuordnung offen. Die Prüfung nutzt vorhandene Protokolle und
-startet keine zusätzlichen Modellläufe.
+### 22.12.2026
 
-### 2026-12-22
+- **[Codex](https://developers.openai.com/codex/config-reference/)** – Mit derselben festen Grenze begann die Zusammenfassung in zwei unterschiedlich großen Kontextfenstern bei 69 % bzw. 94 % Auslastung. Prüfe die Grenze nach einem Modellwechsel.
+- **[Codex](https://developers.openai.com/codex/speed/)** – Bei gleicher Tokenmenge kann der Schnellmodus mehr Kontingent verbrauchen als der Standardmodus.
+- **[Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md)** – Die Reserve für die Modellausgabe und die prozentuale Grenze für die automatische Zusammenfassung lassen sich getrennt einstellen.
 
-- **Codex** zeigt, wie viel Kontingent eine Million Tokens verbraucht und
-  wie viel Verlauf bei reinen Warteabfragen erneut mitgeschickt wird.
-  Der Check weist auf den Schnellmodus und auf unwirksame oder spät
-  greifende Grenzen für die Zusammenfassung hin.
-- **Claude Code** vergleicht Shell-Ausgaben auch zwischen Tagen derselben
-  Version. Die Messung erfasst schleichende Veränderungen, Code Mode,
-  den Verlauf pro Antwort und die Startlast je Oberfläche.
-- **Antigravity** hat einen eigenen Eintrag in der Checkliste. Die Liste
-  bekannter Verbrauchsprobleme und die Prüfung von Einstellungen wurden
-  erweitert.
+### 15.12.2026
 
-### 2026-12-14
+- **[Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md)** – Eine Grenze für Versuche pro Schritt begrenzt die Gesamtzahl der Schritte pro Anfrage nicht. Dafür gibt es `max_steps_per_turn`.
 
-- **Claude Code** erkennt, wenn Shell-Ausgaben länger werden und das Modell
-  seltener gezielte Such- und Bearbeitungswerkzeuge nutzt.
-- **Codex** berücksichtigt jetzt auch `function_call`-Einträge beim Zählen
-  von Schleifen und Testbefehlen.
+### 14.12.2026
 
-### 2026-12-09
-
-Die [Mitmach-Anleitung](CONTRIBUTING.md) enthält eine Vorlage, mit der du
-deine KI eine Fehlermeldung für GitHub vorbereiten lassen kannst.
-
-### 2026-12-08
-
-Erste [deutsche Ausgabe](de/) des zweisprachigen Pakets für Windows,
-Linux und macOS. Das Audit liest lokale Einstellungen und Protokolle,
-erstellt einen Bericht und schlägt überprüfbare Änderungen vor.
+- **[Claude Code](https://code.claude.com/docs/en/env-vars)** – In einzelnen Messreihen hat sich die mittlere Länge der Shell-Ausgaben mehr als verdreifacht. Mit `bashOutputMaxChars` lässt sich der Standardwert von 30.000 Zeichen pro Bash-Ausgabe senken.
 
 ## English
 
 ### 2026-12-29
 
-**Which model do your subagents use?** The checklist now covers model
-inheritance across eleven AI coding tools. The report distinguishes
-general-purpose subagents, workflow steps and named roles. It counts
-subagent runs and model replies separately.
-
-When you pick a model for the main session, the audit checks whether you
-also intended subagents to use it. If the evidence is missing, the report
-leaves the assignment unresolved. The check uses existing logs without
-starting additional model runs.
+- [Claude Code](https://code.claude.com/docs/en/sub-agents), [Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [OpenCode](https://opencode.ai/docs/agents/) can pass the main session’s model on to subagents. Set separate models for helpers to limit inheritance. Since Claude Code [2.1.251](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21251), explicit assignments take precedence over the subagent default. Version [2.1.257](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21257) added an option to enforce that default.
+- **[Claude Code](https://code.claude.com/docs/en/model-config)** – The `CLAUDE_CODE_AUTO_COMPACT_WINDOW` environment variable can override the auto-compaction window selected in the interface.
 
 ### 2026-12-22
 
-- **Codex** shows how much quota a million tokens consume and how much
-  history is sent again just to poll running commands. The audit flags
-  fast mode and compaction thresholds that take effect late or never.
-- **Claude Code** compares shell output across days on the same version.
-  Measurements cover gradual changes, Code Mode, history per reply and
-  startup context by interface.
-- **Antigravity** has its own checklist entry. The audit covers more
-  known usage issues and configuration checks.
+- **[Codex](https://developers.openai.com/codex/config-reference/)** – With the same fixed threshold, compaction started at 69% and 94% of capacity in two different context windows. Check the threshold after switching models.
+- **[Codex](https://developers.openai.com/codex/speed/)** – Fast mode can consume more quota than standard mode for the same number of tokens.
+- **[Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md)** – You can set the reserve for model output separately from the percentage threshold for automatic compaction.
+
+### 2026-12-15
+
+- **[Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md)** – Limiting attempts per step leaves the total number of steps per turn unchanged. Use `max_steps_per_turn` to set that limit.
 
 ### 2026-12-14
 
-- **Claude Code** detects longer shell output accompanied by less use of
-  dedicated search and editing tools.
-- **Codex** now counts `function_call` entries when measuring loops and
-  test commands.
-
-### 2026-12-09
-
-The [contributing guide](CONTRIBUTING.md) includes a prompt you can use
-to have your AI draft a GitHub bug report.
-
-### 2026-12-08
-
-First [English edition](en/) of the bilingual package for Windows, Linux
-and macOS. The audit reads local settings and logs, produces a report
-and suggests changes you can verify.
+- **[Claude Code](https://code.claude.com/docs/en/env-vars)** – Average shell output length more than tripled in some samples. Use `bashOutputMaxChars` to lower the default limit of 30,000 characters per Bash result.

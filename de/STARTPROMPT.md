@@ -38,6 +38,8 @@ installierten Version der geprüften Maschine.
    Foren). Recherche-Datum und Suchbegriffe in den Report; Neufunde datiert
    als Ergänzung für die Liste vorschlagen.
 4. Die Checkliste in `audit.yaml` abarbeiten.
+   Bei Kimi Code zusätzlich `kimi_step_limits` prüfen. Messhinweise allein
+   lösen keine Empfehlung aus. Bei Warteaufrufen zuerst die Ursache klären.
    Für jeden Anbieter `subagent_model_inheritance` auswerten. Allgemeine
    Helfer, Workflows und Fachrollen im Bericht getrennt ausweisen.
 5. **Selbstcheck** (`evidence_and_self_check` in `audit.yaml`), bevor der
@@ -49,7 +51,7 @@ installierten Version der geprüften Maschine.
    wenn sinnvoll). Aufbau und Stil nach `report_style`/`report_required` in
    `audit.yaml`: laienverständliche Zusammenfassung oben, dann ein kurzer
    verständlicher Prüfweg (was wurde geprüft, was kam heraus), klare
-   Empfehlungen (Was ist los / Warum / Was du tun kannst / Was es bringt),
+   Empfehlungen jeweils mit allen Angaben aus `finding_details` in `audit.yaml`,
    technische Belege dahinter vollständig. Zum Schluss einen kopierfertigen
    Fix-Prompt für die eigene KI der Endnutzerin — jeder Fix mit Beleg und
    Abnahmekriterium — zusätzlich als eigene Datei `evidence/fix-prompt.md`,

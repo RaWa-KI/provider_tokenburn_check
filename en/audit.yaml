@@ -59,7 +59,8 @@ inventory_controls:
   - auto_compaction   # also check that the limit is below the window of EVERY model in use: a limit above the window has no effect (tools/measure_codex_burn.py sections 3 and 7)
   - absolute_history_per_answer   # tokens sent along per answer in absolute numbers, not only as a percentage of the window: with 1M windows, compaction at 40 % is OK on paper and the history is still the largest consumer; then report the heuristic as OK AND name the driver
   - speed_tier_priority_mode   # fast/priority mode set as the default (Codex service_tier = priority/fast/ultrafast)? Read the factor per model and plan on the current pricing page; if chosen deliberately: OK with a note, no recommendation
-  - wait_polls_on_running_commands   # calls that only ask whether an own command is done re-send the whole history; report separately from waiting for subagents (tools/measure_codex_burn.py section 7)
+  - kimi_step_limits
+  - wait_polls_on_running_commands   # Separate commands and subagents in section 7.
   - prefill_or_project_doc_caps
   - parallelism_caps   # default limits rise with updates (Claude Code 2.1.349: 20 -> 64 concurrent subagents; OpenCode 2.6.0: nesting 1 -> 2); only a cap you set yourself counts as OK
   - effort_or_thinking_defaults
@@ -106,7 +107,7 @@ measurement:
     - quota_percent_per_million_tokens # section 6: quota percent per million tokens per day and window (rate_limits.*.used_percent in token_count, rise only within the same window); QUOTA STEP = last 3 days above 1.5x the median before; window overlap only as a hint
     - compact_limit_vs_window          # section 3: LIMIT WITHOUT EFFECT (limit not below the window) or LIMIT LATE (above 80 %)
     - speed_tier_set                   # section 3: HINT FAST MODE, the setting only, no evidence of consumption
-    - wait_poll_share                  # section 7: share of tokens for pure waiting, commands and subagents separately; WAIT POLLS from 10 %
+    - wait_poll_share   # Associated input, not measured savings.
     - observed_compaction_level        # section 7: history before compaction per model and window; LATE COMPACTION above 80 %
     - include_subagent_and_workflow_logs # subagents/workflows live in subfolders (subagents/, subagents/workflows/); without them more than half is missing
     - dedupe_message_ids               # same message id appears in multiple blocks: count each id once, with the highest value
@@ -245,6 +246,22 @@ root_causes:
     - shared_quota_pool_across_products   # chat app and coding agent share one quota (ChatGPT and Codex since December 2026); usage outside the agent looks like a drain locally
     - vendor_usage_display_overcount   # the vendor's display counts too high (Claude Code /usage before 2.1.354 two to three times); comparisons across the fix version are skewed
 
+kimi_step_limits:
+  - For Kimi Code, check [loop_control] in ~/.kimi-code/config.toml and effective process overrides for the installed version.
+  - max_attempts_per_step limits attempts per step. max_steps_per_turn limits steps per turn. Check KIMI_LOOP_MAX_ATTEMPTS_PER_STEP and KIMI_LOOP_MAX_STEPS_PER_TURN for precedence.
+  - An unset or zero effective turn limit allows unlimited steps. Compare completed steps per turn with the intended scope. A missing limit alone is not a fault.
+  - Suggest a process-specific limit only for short tasks with a demonstrated need. Warn about early termination and verify completion and step count on comparable work.
+  - https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md
+
+finding_details:
+  applicability: Check the installation, interface, version, effective settings and actual usage. Preserve deliberate choices and exceptions.
+  evidence: Explain the finding and its cause separately. Give local evidence, time range, comparison and impact. Label missing measurements and estimates. Timing alone does not establish causation.
+  source: Link directly to the applicable provider documentation for each recommendation. For relevant changes, include the version, what changed and a direct changelog link. Recommend changes only when applicability is proven.
+  action: Show current and proposed values, file and a minimal copy-ready example in the correct format. For UI options give exact steps. Preserve unrelated settings and omit secrets.
+  tradeoff: Explain expected benefits and specific potential downsides or explain why none are known.
+  verification: For each recommendation describe how to check the effect during comparable use and how to recognize success and adverse effects.
+  selection: Use suggested remedies only with matching evidence. Public changelog candidates must have evidence, a specific provider mechanism, an actionable setting or remedy and a non-obvious insight.
+
 report_style:
   audience: end_user_without_technical_background
   # The summary at the very top is the actual output for the end user:
@@ -289,7 +306,8 @@ report_required:
   - controls_table  # tool, control, live, heuristic, status, evidence
   - subagent_model_inheritance  # per provider and helper type as defined above
   - root_causes_yes_or_unknown
-  - top_5_fixes_recommendations_only   # per recommendation: what/why/what-to-do/impact, see report_style.recommendations
+  - top_5_fixes_recommendations_only   # Up to five supported recommendations, possibly none.
+  - finding_details
   - fix_prompt   # copy-ready prompt for the user's own AI, see report_style.fix_prompt; also as evidence/fix-prompt.md
   - self_check_result   # result of the self-check from evidence_and_self_check, briefly evidenced per item
   - not_verified
@@ -305,6 +323,7 @@ evidence_and_self_check:
     - "if a suggestion touches a rule the user already has, name that rule and suggest extending it, not a second one next to it"
     - "every fix in the fix_prompt carries its acceptance criterion: how the executing AI can tell the fix works (key now set, version at least X, metric re-measured and better)"
   self_check_before_report:
+    - "Each recommendation meets finding_details. Exclude unsupported suggestions from the fix prompt as well."
     - "every DRIFT has evidence (file+value, measurement, or dated source)"
     - "every recommendation has an evidenced finding as its anchor"
     - "no fix without an acceptance criterion"
@@ -603,10 +622,8 @@ known_countermeasures:
       step, and search and edit calls occur again.
 
   wait_polling:
-    only_if: "WAIT POLLS reported by tools/measure_codex_burn.py section 7"
-    what_is_going_on: >
-      While a command is running, the AI keeps asking whether it is done.
-      Every time it asks, the whole conversation so far is sent along.
+    note: Section 7 includes initial result retrieval. Verify repeated checks on the same operation and distinguish local monitoring from provider features. The share alone establishes neither avoidable cost nor cause and does not justify changes.
+    only_if: Repeated avoidable short polls for the same running command are verified and conflict with intended behavior.
     options:
       - extend_the_waiting_rule: >
           In your own instructions (Codex: ~/.codex/AGENTS.md) or in a
@@ -615,7 +632,7 @@ known_countermeasures:
           50000), do not ask every second." First check that the file stays
           below project_doc_max_bytes. A request to the model, not an
           enforced cap.
-    acceptance: "Measure again after 7 days (--days 7): share below 10 %, hardly any calls with less than 10 seconds of wait time."
+    acceptance: Verify fewer repeated checks and complete results on comparable commands.
   late_compaction:
     only_if: "LIMIT WITHOUT EFFECT, LIMIT LATE, LATE COMPACTION (Codex) or LARGE HISTORY (Claude Code) reported; for other tools a measured history above 80 % of the window"
     what_is_going_on: >

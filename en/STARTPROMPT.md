@@ -37,6 +37,8 @@ audited machine.
    research date and search terms in the report; propose new finds as dated
    additions to the list.
 4. Run the checklist in `audit.yaml`.
+   For Kimi Code also check `kimi_step_limits`. Measurement flags alone
+   do not warrant recommendations. Establish the cause of waits first.
    Evaluate `subagent_model_inheritance` for every tool. Report generic
    helpers, workflows and named roles separately.
 5. **Self-check** (`evidence_and_self_check` in `audit.yaml`) before writing
@@ -48,8 +50,8 @@ audited machine.
    if useful). Structure and style follow `report_style`/`report_required`
    in `audit.yaml`: layperson-friendly summary on top, then a short,
    understandable audit trail (what was checked, what came out), clear
-   recommendations (what is going on / why / what you can do / what it
-   gains), full technical evidence below. End with a copy-ready fix prompt
+   recommendations covering every field in `finding_details` in `audit.yaml`,
+   full technical evidence below. End with a copy-ready fix prompt
    for the end user's own AI — every fix with evidence and an acceptance
    criterion — also as a separate file `evidence/fix-prompt.md` so it can be
    copied directly.
