@@ -38,6 +38,8 @@ installierten Version der geprüften Maschine.
    Foren). Recherche-Datum und Suchbegriffe in den Report; Neufunde datiert
    als Ergänzung für die Liste vorschlagen.
 4. Die Checkliste in `audit.yaml` abarbeiten.
+   Für jeden Anbieter `subagent_model_inheritance` auswerten. Allgemeine
+   Helfer, Workflows und Fachrollen im Bericht getrennt ausweisen.
 5. **Selbstcheck** (`evidence_and_self_check` in `audit.yaml`), bevor der
    Report geschrieben wird: kein Befund ohne Beleg, keine Empfehlung ohne
    belegten Befund, kein Fix ohne Abnahmekriterium, nichts aus

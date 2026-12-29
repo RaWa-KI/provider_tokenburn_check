@@ -10,6 +10,11 @@ Code oder OpenCode (vollständige Liste: `tools_to_consider` in
 Codex und Claude Code wertet der Lauf zusätzlich die eigenen Protokolle mit
 je einem Messwerkzeug aus.
 
+Der Check prüft auch, wann Helfer das Modell der Hauptsitzung übernehmen.
+Er zählt Helferläufe und Antworten getrennt und prüft gewollte Ausnahmen
+anhand vorhandener Protokolle. Prüfweg in `audit.yaml` unter
+`subagent_model_inheritance`.
+
 ## Start
 
 1. Öffne deinen AI-Coding-Agenten **mit diesem Ordner (`de/`) als

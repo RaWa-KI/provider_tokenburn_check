@@ -9,6 +9,11 @@ OpenCode (full list: `tools_to_consider` in `audit.yaml`). For Codex and
 Claude Code the run also analyses your own logs with one measurement tool
 each.
 
+The audit also checks when helpers inherit the main session model.
+It separates runs from replies and checks intended role overrides
+using existing logs. See `audit.yaml` under
+`subagent_model_inheritance`.
+
 ## Start
 
 1. Open your AI coding agent **with this folder (`en/`) as the working

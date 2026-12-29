@@ -72,6 +72,7 @@ inventory_controls:
   - active_billing_path_env_override   # also: does a saved API key or an add-on credit keep billing after the quota runs out (Antigravity useG1Credits or AI credit overages, off by default; known_provider_incidents byok_billing_across_account_switch)
   - subagent_context_and_status_traffic   # fork/background subagents: do they inherit the full history, are there status polls? (Claude: CLAUDE_CODE_FORK_SUBAGENT, agent_summary ~30s, #105981; Codex: fork_turns)
   - subagent_model_effort_overrides   # subagents can cost more than the session: Claude CLAUDE_CODE_SUBAGENT_MODEL / CLAUDE_CODE_SUBAGENT_EFFORT / CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL / agent frontmatter model+effort / modelSettings; Grok [subagents.models]; Kimi [secondary_model]; Codex subagent models
+  - subagent_model_inheritance
   - advisory_vs_enforced_caps   # is the cap enforced or only advice to the model (e.g. workflowSizeGuideline)? Only enforced caps count as OK
   - autonomy_keyword_and_workflow_triggers   # self-start triggers: ultracode keyword (default on), workflowKeywordTriggerEnabled, skipWorkflowUsageWarning; count sessions with such entries
   - desktop_app_idle_consumption   # does the desktop app consume without any task (processes, memories/background sampling)? cf. openai/codex#19662, #19732, #37445
@@ -133,6 +134,55 @@ measurement:
     grok: "~/.grok/sessions/**/signals.json: contextTokensUsed, contextWindowTokens, compactionCount; compaction via [session] auto_compact_threshold_percent (default 85)"
     opencode: "~/.local/share/opencode/opencode.db (open read-only); compaction via compaction.buffer = part of the window kept free (percent or tokens)"
 
+subagent_model_inheritance:
+  scope: Separate generic helpers, workflow steps and named roles per tool, version and surface. Research baseline 2026-12-29, recheck sources on every run.
+  evidence:
+    - Resolve spawn, role file, environment, project, user and policy settings in vendor order. Distinguish missing, inherit, default and forced values.
+    - Join existing spawn records to child runs. For Claude match Agent and Workflow to subagents/*.jsonl, nested workflow transcripts and .meta.json. Inspect agentType, modelNotNamed, requested and actual model separately.
+    - Report time range, project, parent model, role, selection source, child model, effort, distinct runs, replies and available token counts. Deduplicate messages by ID. Omit IDs and conversation contents.
+    - Manual parent selection does not authorize inheritance. Equal names or missing keys alone are insufficient. Separate configuration risk from observed use. Never infer charges from token counts.
+  verdict:
+    OK: Documented intentional inheritance or matching assignment. Preserve intended exceptions.
+    DRIFT: Evidenced unintended inheritance or displaced role override. State the mismatch and evidence.
+    UNKNOWN: Selection source, intent or execution cannot be established. Identify missing evidence.
+    N/A: Tool absent or inspected mode lacks delegation. Give the reason.
+  acceptance: Only for DRIFT propose a supported default or targeted role assignment. Avoid blanket enforcement. After approval switch the parent model during normal work and check a generic helper and each desired exception including in workflows. Actual models and effort must match intent. No test calls during the audit.
+  providers:
+    claude-code:
+      check: "Unassigned helpers and workflows can inherit. Since 2.1.251 CLAUDE_CODE_SUBAGENT_MODEL is a default. Spawn and role models including inherit take priority. CLAUDE_CODE_SUBAGENT_MODEL_FORCE and CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL can displace exceptions. Check named roles inside workflows too."
+      source: https://code.claude.com/docs/en/env-vars
+    codex:
+      check: "Model and reasoning effort can follow the parent. Verify agents.default_subagent_model and agents.default_subagent_reasoning_effort against the installed schema, role TOML and explicit spawns. Exclude inherited parent history in forks."
+      source: https://learn.chatgpt.com/docs/agent-configuration/subagents
+    cursor:
+      check: "Custom roles default to inherit. Check a specific model ID in the role model field. Assess built-ins and Cloud separately."
+      source: https://cursor.com/docs/context/subagents
+    github-copilot-chat:
+      check: "VS Code can reuse the chat model. Check model in the agent profile. For CLI inspect subagents.agents per name, inherit and modelPolicy separately."
+      source: https://code.visualstudio.com/docs/agents/run/subagents
+      cli_source: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
+    gemini-cli:
+      check: "Custom helpers default to inherit. Check model per definition and effective overrides."
+      source: https://geminicli.com/docs/core/subagents/
+    antigravity:
+      check: "Custom agents may inherit the tier despite empty context. Check model for inherit, flash or pro on supporting surfaces."
+      source: https://antigravity.google/docs/subagents/
+    grok:
+      check: "Unmapped types can inherit. Compare [subagents.models] per type with roles and spawn arguments. Include general-purpose."
+      source: https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/16-subagents.md
+    kimi-code:
+      check: "Verify [secondary_model] by version. With pool schemas an absent pool implies inheritance. Check models, providers, follow_main and role exceptions. Use legacy default_model only with matching schema."
+      source: https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md
+    opencode:
+      check: "Unassigned agents inherit. Check model per agent in config or Markdown including built-ins. Do not treat small_model as a universal helper default."
+      source: https://opencode.ai/docs/agents
+    continue:
+      check: "Separate model roles such as edit and apply from actual subagents. Assess only evidenced delegation paths. Do not infer a global helper switch."
+      source: https://docs.continue.dev/reference
+    aider:
+      check: "Check editor and weak models separately. --editor-model and --weak-model govern auxiliary tasks. Without actual delegation, subagent inheritance is N/A."
+      source: https://aider.chat/docs/config/options.html
+
 root_causes:
   prefill_and_startup:
     - large_always_loaded_instruction_files
@@ -144,6 +194,7 @@ root_causes:
     - high_tool_loop_density_large_outputs
     - repeated_full_file_or_doc_reads
     - subagent_swarms_rebuilding_fat_context
+    - unintended_subagent_model_inheritance
     - no_manual_compact_or_new_session
     - own_orchestration_rules_without_cap   # own rules/prompts demand one agent per work package, with no maximum
     - many_single_steps_instead_of_bundled_calls   # many single steps and parallel sessions instead of bundled calls
@@ -236,6 +287,7 @@ report_required:
   - measurement_summary   # output of tools/measure_codex_burn.py and tools/measure_claude_burn.py, steps with dates or versions
   - known_incidents_checked   # research date + hits/no hits for known_provider_incidents
   - controls_table  # tool, control, live, heuristic, status, evidence
+  - subagent_model_inheritance  # per provider and helper type as defined above
   - root_causes_yes_or_unknown
   - top_5_fixes_recommendations_only   # per recommendation: what/why/what-to-do/impact, see report_style.recommendations
   - fix_prompt   # copy-ready prompt for the user's own AI, see report_style.fix_prompt; also as evidence/fix-prompt.md

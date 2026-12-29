@@ -73,6 +73,7 @@ inventory_controls:
   - active_billing_path_env_override   # auch: rechnet ein gespeicherter API-Schluessel oder ein Zusatzguthaben nach leerem Kontingent weiter ab (Antigravity useG1Credits bzw. AI credit overages, Standard aus; known_provider_incidents byok_billing_across_account_switch)
   - subagent_context_and_status_traffic   # Fork-/Hintergrund-Subagenten: erben sie die volle Historie, gibt es Status-Polls? (Claude: CLAUDE_CODE_FORK_SUBAGENT, agent_summary ~30s, #105981; Codex: fork_turns)
   - subagent_model_effort_overrides   # Unteragenten koennen teurer sein als die Sitzung: Claude CLAUDE_CODE_SUBAGENT_MODEL / CLAUDE_CODE_SUBAGENT_EFFORT / CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL / Agent-Frontmatter model+effort / modelSettings; Grok [subagents.models]; Kimi [secondary_model]; Codex Subagent-Modelle
+  - subagent_model_inheritance
   - advisory_vs_enforced_caps   # Ist der Deckel erzwungen oder nur eine Empfehlung ans Modell (z. B. workflowSizeGuideline)? Nur erzwungene Deckel zaehlen als OK
   - autonomy_keyword_and_workflow_triggers   # Selbststart- Ausloeser: Ultracode-Schaltwort (Default an), workflowKeywordTriggerEnabled, skipWorkflowUsageWarning; Sitzungen mit solchen Eintritten zaehlen
   - desktop_app_idle_consumption   # Verbraucht die Desktop-App auch ohne Auftrag (Prozesse, Memories/Hintergrund-Sampling)? Vgl. openai/codex#19662, #19732, #37445
@@ -134,6 +135,55 @@ measurement:
     grok: "~/.grok/sessions/**/signals.json: contextTokensUsed, contextWindowTokens, compactionCount; Kuerzung ueber [session] auto_compact_threshold_percent (Standard 85)"
     opencode: "~/.local/share/opencode/opencode.db (nur lesend oeffnen); Kuerzung ueber compaction.buffer = freizuhaltender Teil des Fensters (Prozent oder Tokens)"
 
+subagent_model_inheritance:
+  scope: Je Anbieter, Version und Oberfläche allgemeine Helfer, Workflow-Schritte und benannte Fachrollen getrennt prüfen. Stand 2026-12-29, Quellen bei jedem Lauf neu abgleichen.
+  evidence:
+    - Effektive Vorgaben aus Aufruf, Rollendatei, Umgebung, Projekt, Nutzerprofil und Richtlinien nach Herstellervorrang auflösen. Fehlend, inherit, Standard und erzwungenes Modell unterscheiden.
+    - Vorhandene Protokolle über Start und zugehörigen Helferlauf verbinden. Bei Claude Agent und Workflow mit subagents/*.jsonl sowie verschachtelten Workflow-Dateien und .meta.json abgleichen. agentType, modelNotNamed, angefordertes und tatsächliches Modell getrennt lesen.
+    - Je Zeitfenster und Projekt Hauptmodell, Rolle, Modellquelle, Helfermodell, Aufwand, eindeutige Helferläufe, Antworten und verfügbare Tokenwerte ausweisen. Nachrichten je Kennung nur einmal zählen. Keine Kennungen oder Gesprächsinhalte ausgeben.
+    - Manuelle Hauptmodellwahl ist keine Zustimmung zur Vererbung. Gleiche Modellnamen oder fehlende Schlüssel allein reichen nicht. Konfigurationsrisiko und gemessene Nutzung getrennt bewerten. Keine Kosten aus Tokenzahlen ableiten.
+  verdict:
+    OK: Bewusst gewählte Vererbung oder passende Modellzuweisung mit Beleg. Gewollte Ausnahmen erhalten.
+    DRIFT: Belegte unerwünschte Übernahme oder verdrängte Rollenvorgabe. Abweichung und Nachweis nennen.
+    UNKNOWN: Modellquelle, Absicht oder Lauf nicht belegbar. Fehlende Messung kenntlich machen.
+    N/A: Werkzeug nicht vorhanden oder geprüfter Modus ohne Helferfunktion. Grund nennen.
+  acceptance: Nur bei DRIFT einen unterstützten Standard oder gezielte Rollenzuweisung vorschlagen. Keine pauschale Erzwingung. Nach Freigabe bei regulärer Arbeit Hauptmodell wechseln und je einen allgemeinen Helfer sowie jede gewünschte Ausnahme auch in Workflows prüfen. Tatsächliches Modell und Aufwand müssen dem Ziel entsprechen. Keine Testaufrufe im Audit.
+  providers:
+    claude-code:
+      check: "Allgemeine Helfer und Workflows ohne Modell können das Hauptmodell übernehmen. CLAUDE_CODE_SUBAGENT_MODEL ist ab 2.1.251 ein Standard. Aufruf und Rollenmodell einschließlich inherit gehen vor. CLAUDE_CODE_SUBAGENT_MODEL_FORCE und CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL können Ausnahmen verdrängen. Auch Rollen innerhalb von Workflows prüfen."
+      source: https://code.claude.com/docs/en/env-vars
+    codex:
+      check: "Ohne Vorgaben können Modell und Denkaufwand folgen. agents.default_subagent_model und agents.default_subagent_reasoning_effort gegen das installierte Schema prüfen, dazu Rollen-TOML und explizite Aufrufe. Übernommene Elternhistorie im Fork ausklammern."
+      source: https://learn.chatgpt.com/docs/agent-configuration/subagents
+    cursor:
+      check: "Eigene Rollen verwenden standardmäßig inherit. Konkrete Modell-ID im Feld model der Rolle prüfen. Eingebaute Rollen und Cloud getrennt beurteilen."
+      source: https://cursor.com/docs/context/subagents
+    github-copilot-chat:
+      check: "VS Code kann das Chatmodell übernehmen. Eigenes model im Agentenprofil prüfen. CLI separat über subagents.agents je Name, inherit und modelPolicy prüfen."
+      source: https://code.visualstudio.com/docs/agents/run/subagents
+      cli_source: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
+    gemini-cli:
+      check: "Bei eigenen Helfern ist inherit der Standard. model je Definition und wirksame Überschreibungen prüfen."
+      source: https://geminicli.com/docs/core/subagents/
+    antigravity:
+      check: "Eigene Helfer können trotz leerem Kontext die Modellstufe erben. model je Oberfläche auf inherit, flash oder pro prüfen, sofern unterstützt."
+      source: https://antigravity.google/docs/subagents/
+    grok:
+      check: "Ohne Zuordnung kann das Hauptmodell folgen. [subagents.models] je Typ mit Rollen und Aufruf abgleichen. Auch general-purpose prüfen."
+      source: https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/16-subagents.md
+    kimi-code:
+      check: "Versionsabhängig [secondary_model] prüfen. Bei Pool-Schema ohne Pool Vererbung, sonst models, providers, follow_main und Rollen-Ausnahmen prüfen. Älteres default_model nur bei passendem Schema."
+      source: https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md
+    opencode:
+      check: "Ohne eigenes Modell erben Helfer. model je Agent in Konfiguration oder Markdown prüfen, auch für integrierte Typen. small_model ist kein allgemeiner Helferstandard."
+      source: https://opencode.ai/docs/agents
+    continue:
+      check: "Modellrollen wie edit und apply getrennt von echten Helfern betrachten. Nur einen belegten Delegationsweg bewerten. Ohne Nachweis keinen globalen Helferschalter empfehlen."
+      source: https://docs.continue.dev/reference
+    aider:
+      check: "Editor- und Nebenmodell getrennt untersuchen. --editor-model und --weak-model betreffen Teilaufgaben. Ohne echte Delegation ist Helfervererbung hier N/A."
+      source: https://aider.chat/docs/config/options.html
+
 root_causes:
   prefill_and_startup:
     - large_always_loaded_instruction_files
@@ -145,6 +195,7 @@ root_causes:
     - high_tool_loop_density_large_outputs
     - repeated_full_file_or_doc_reads
     - subagent_swarms_rebuilding_fat_context
+    - unintended_subagent_model_inheritance
     - no_manual_compact_or_new_session
     - own_orchestration_rules_without_cap   # eigene Regeln/Prompts verlangen je Paket einen Agenten, ohne Hoechstzahl
     - many_single_steps_instead_of_bundled_calls   # viele Einzelschritte und parallele Sitzungen statt gebuendelter Aufrufe
@@ -238,6 +289,7 @@ report_required:
   - measurement_summary   # Ausgabe von tools/measure_codex_burn.py und tools/measure_claude_burn.py, Knicke mit Datum bzw. Version
   - known_incidents_checked   # Recherche-Datum + Treffer/keine Treffer zu known_provider_incidents
   - controls_table  # tool, control, live, heuristic, status, evidence
+  - subagent_model_inheritance  # je Anbieter und Helferart nach gleichnamigem Abschnitt
   - root_causes_yes_or_unknown
   - top_5_fixes_recommendations_only   # je Empfehlung: Was/Warum/Was-tun/Wirkung, siehe report_style.empfehlungen
   - fix_prompt   # kopierfertiger Prompt fuer die eigene KI, siehe report_style.fix_prompt; zusaetzlich als evidence/fix-prompt.md

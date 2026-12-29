@@ -37,6 +37,8 @@ audited machine.
    research date and search terms in the report; propose new finds as dated
    additions to the list.
 4. Run the checklist in `audit.yaml`.
+   Evaluate `subagent_model_inheritance` for every tool. Report generic
+   helpers, workflows and named roles separately.
 5. **Self-check** (`evidence_and_self_check` in `audit.yaml`) before writing
    the report: no finding without evidence, no recommendation without an
    evidenced finding, no fix without an acceptance criterion, nothing from
