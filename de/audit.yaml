@@ -79,7 +79,7 @@ inventory_controls:
   - advisory_vs_enforced_caps   # Ist der Deckel erzwungen oder nur eine Empfehlung ans Modell (z. B. workflowSizeGuideline)? Nur erzwungene Deckel zaehlen als OK
   - autonomy_keyword_and_workflow_triggers   # Selbststart- Ausloeser: Ultracode-Schaltwort (Default an), workflowKeywordTriggerEnabled, skipWorkflowUsageWarning; Sitzungen mit solchen Eintritten zaehlen
   - desktop_app_idle_consumption   # Verbraucht die Desktop-App auch ohne Auftrag (Prozesse, Memories/Hintergrund-Sampling)? Vgl. openai/codex#19662, #19732, #37445
-  - next_prompt_prediction   # Vorhersage der naechsten Eingabe kostet je abgeschlossenem Zug eine weitere Anfrage mit dem ganzen Verlauf (Kimi Code ab 2.12.0 Standard an, [prompt_prediction] enabled)
+  - next_prompt_prediction   # Vorhersage der naechsten Eingabe kostet je abgeschlossenem Zug eine weitere Anfrage mit dem ganzen Verlauf (grossteils aus dem Cache moeglich). Kimi Code ab 2.12.0 Standard an, [prompt_prediction] enabled. Claude Code Standard an, promptSuggestionEnabled; zaehlt zum Kontingent, laut Anbieter kleiner Mehrverbrauch, entfaellt bei kaltem Cache. Codex Desktop Standard an, zaehlt laut Anbieter nicht zum Kontingent (help.openai.com/en/articles/20001601). Nur mit Messung als Befund melden
   - post_compaction_prefill_rebuild   # Was wird nach Compact oder Pause erneut gesendet (Skill-Texte seit 2.1.304, Cache-TTL, idleCompaction; vgl. #46829)
   - installed_version_per_surface_vs_changelog   # Version JE Oberflaeche (CLI, VS-Code-Erweiterung, Desktop-App laufen auseinander) gegen die Aenderungsliste: dort behobene tokenrelevante Fehler als erledigt, aeltere Version als DRIFT
   - startup_context_per_surface   # Startlast je Oberflaeche getrennt messen (Desktop-App deutlich groesser als CLI); Zahl der MCP-Server/Werkzeuge ueber /context, nicht ueber Anmeldedateien
@@ -222,7 +222,7 @@ root_causes:
     - fork_subagents_full_history_resend   # Fork erbt ganze Konversation; Status-Poll ~30 s (anthropics/claude-code#105981)
     - unprompted_subagent_swarm   # ein Prompt loest Dutzende Subagenten aus (#113513); Hintergrund-Agent sendet Bericht erneut (#114367)
     - desktop_app_background_sampling   # Desktop-App/Memories verbrauchen ohne Auftrag (openai/codex#19662, #19732, #18699)
-    - next_prompt_prediction_requests   # Vorhersage der naechsten Eingabe sendet nach jedem abgeschlossenen Zug den Verlauf erneut (Kimi Code ab 2.12.0)
+    - next_prompt_prediction_requests   # Vorhersage der naechsten Eingabe sendet nach abgeschlossenen Zuegen den Verlauf erneut (Kimi Code ab 2.12.0, Claude Code)
     - self_continuation_after_background_tasks   # Sitzung plant nach jeder Hintergrundaufgabe selbst weiter (z. B. Ultracode; Antigravity /btw, google-antigravity/antigravity-cli#2519)
     - default_subagent_limits_raised   # Standardgrenzen fuer Unteragenten angehoben (Claude Code 2.1.349: 20 -> 64 gleichzeitig; OpenCode 2.6.0: Tiefe 1 -> 2); ohne eigenen Deckel mehr Parallelverbrauch
   provider_side:
