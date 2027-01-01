@@ -61,6 +61,7 @@ inventory_controls:
   - absolute_history_per_answer   # mitgeschickte Tokens je Antwort absolut, nicht nur in Prozent des Fensters: bei 1-Mio-Fenstern ist eine Kuerzung bei 40 % rechnerisch OK und der Verlauf trotzdem der groesste Verbraucher; dann Heuristik OK melden UND den Treiber nennen
   - speed_tier_priority_mode   # Schnell-/Priority-Modus als Standard gesetzt (Codex service_tier = priority/fast/ultrafast)? Faktor je Modell und Tarif auf der aktuellen Preisseite nachlesen; ist er bewusst gewaehlt: OK mit Vermerk, keine Empfehlung
   - kimi_step_limits
+  - claude_desktop_own_provider
   - wait_polls_on_running_commands   # Abschnitt 7 getrennt nach Befehlen und Helfern auswerten.
   - prefill_or_project_doc_caps
   - parallelism_caps   # Standardgrenzen steigen mit Updates (Claude Code 2.1.349: 20 -> 64 gleichzeitige Unteragenten; OpenCode 2.6.0: Verschachtelung 1 -> 2); nur ein selbst gesetzter Deckel zaehlt als OK
@@ -253,6 +254,15 @@ kimi_step_limits:
   - Fehlt die wirksame Zuggrenze oder ist sie 0, sind die Schritte unbegrenzt. Vergleiche abgeschlossene Schritte pro Zug mit dem gewünschten Umfang. Eine fehlende Grenze allein ist kein Fehler.
   - Nur bei belegtem Bedarf für kurze Aufgaben eine passende Grenze je Prozess vorschlagen. Auf vorzeitigen Abbruch hinweisen und bei vergleichbarer Arbeit vollständiges Ergebnis und Schrittzahl prüfen.
   - https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md
+
+claude_desktop_own_provider:
+  - Zuerst klären, worüber Claude Desktop angemeldet ist. Claude-Konto mit Abo, auch als Organisation, ist N/A. Nur ein eigener Modellanbieter (3P, etwa Claude API, Claude Console, Cloud-Anbieter oder Gateway) wird geprüft. Das gilt für Privatpersonen und Firmen gleich. Abostufe oder vorhandenes API-Guthaben entscheiden das nicht. API-Nutzung nur in Claude Code gehört zu active_billing_path_env_override. Nicht feststellbar ist UNKNOWN.
+  - inferenceMaxTokensPerWindow wirkt nur mit inferenceTokenWindowHours und zählt keine Cache-Tokens, ist also keine Kostengrenze. Ab 20.12914.0 kann der Verbrauch etwas darüber liegen, weil die laufende Nachricht meist fertig wird.
+  - Ab 20.12914.0 kann ein neues erstes Modell in inferenceModels frühere Auswahlen ersetzen, auch bei geplanten Aufgaben mit Standardmodell. Projekte und Code-Ordner behalten ihres.
+  - Ab 20.12914.0 offene Erinnerungen in Aufgaben miterfassen, ebenso Plugins und Hooks aus Marketplaces des Claude-Tabs, die nun meist auch in Code-Sitzungen laufen. Mehrverbrauch nur mit Messung melden.
+  - In jeder Empfehlung in Alltagssprache nennen, für welche Anmeldung sie gilt, worüber abgerechnet wird und wer sie umsetzen kann (bei eigener Einrichtung die Nutzer selbst, bei zentralen Vorgaben die Administration).
+  - https://claude.com/docs/third-party/claude-desktop/configuration.md
+  - https://claude.com/docs/cowork/claude-desktop-changelog.md
 
 finding_details:
   applicability: Prüfe Installation, Oberfläche, Version, wirksame Konfiguration und tatsächliche Nutzung. Erhalte bewusste Entscheidungen und Ausnahmen.

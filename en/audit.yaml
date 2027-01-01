@@ -60,6 +60,7 @@ inventory_controls:
   - absolute_history_per_answer   # tokens sent along per answer in absolute numbers, not only as a percentage of the window: with 1M windows, compaction at 40 % is OK on paper and the history is still the largest consumer; then report the heuristic as OK AND name the driver
   - speed_tier_priority_mode   # fast/priority mode set as the default (Codex service_tier = priority/fast/ultrafast)? Read the factor per model and plan on the current pricing page; if chosen deliberately: OK with a note, no recommendation
   - kimi_step_limits
+  - claude_desktop_own_provider
   - wait_polls_on_running_commands   # Separate commands and subagents in section 7.
   - prefill_or_project_doc_caps
   - parallelism_caps   # default limits rise with updates (Claude Code 2.1.349: 20 -> 64 concurrent subagents; OpenCode 2.6.0: nesting 1 -> 2); only a cap you set yourself counts as OK
@@ -252,6 +253,15 @@ kimi_step_limits:
   - An unset or zero effective turn limit allows unlimited steps. Compare completed steps per turn with the intended scope. A missing limit alone is not a fault.
   - Suggest a process-specific limit only for short tasks with a demonstrated need. Warn about early termination and verify completion and step count on comparable work.
   - https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md
+
+claude_desktop_own_provider:
+  - First establish how Claude Desktop is signed in. A Claude account with a subscription, also as an organization, is N/A. Only your own model provider (3P, such as Claude API, Claude Console, a cloud provider or a gateway) is checked. This applies equally to individuals and companies. Plan tier or available API credit do not decide this. API use in Claude Code only belongs to active_billing_path_env_override. If it cannot be determined, report UNKNOWN.
+  - inferenceMaxTokensPerWindow only works with inferenceTokenWindowHours and does not count cached tokens, so it is not a cost cap. From 20.12914.0 usage can go somewhat over, because the current message is usually finished.
+  - From 20.12914.0 a new first model in inferenceModels can replace earlier picks, also for scheduled tasks on the default model. Projects and Code folders keep theirs.
+  - From 20.12914.0 also list pending reminders in tasks, and plugins and hooks from marketplaces added in the Claude tab, which now mostly run in Code sessions too. Report extra consumption only with a measurement.
+  - In every recommendation, state in plain language which sign-in it applies to, what is billed and who can apply it (users themselves for their own setup, the administrator for centrally managed settings).
+  - https://claude.com/docs/third-party/claude-desktop/configuration.md
+  - https://claude.com/docs/cowork/claude-desktop-changelog.md
 
 finding_details:
   applicability: Check the installation, interface, version, effective settings and actual usage. Preserve deliberate choices and exceptions.
