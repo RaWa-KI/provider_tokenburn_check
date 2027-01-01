@@ -34,11 +34,11 @@ hard_rules:
 tools_to_consider:
   - claude-code
   - codex
-  - cursor
+  - cursor   # called Grok Build since 2026-11-30 (desktop app, formerly the Cursor editor); configuration still under ~/.cursor; the command line was merged into Grok (see grok)
   - github-copilot-chat
   - gemini-cli   # switched off for individual accounts since 2026-06-18, only with a paid API key or Enterprise; successor: antigravity
   - antigravity   # Google Antigravity: desktop app and CLI agy; CLI settings ~/.gemini/antigravity-cli/settings.json (useG1Credits = keep paying with AI credits after the quota runs out, off by default)
-  - grok
+  - grok   # Grok Build on the command line, folder ~/.grok; shares its quota with the desktop app
   - kimi-code
   - opencode
   - continue
@@ -63,7 +63,7 @@ inventory_controls:
   - claude_desktop_own_provider
   - wait_polls_on_running_commands   # Separate commands and subagents in section 7.
   - prefill_or_project_doc_caps
-  - parallelism_caps   # default limits rise with updates (Claude Code 2.1.349: 20 -> 64 concurrent subagents; OpenCode 2.6.0: nesting 1 -> 2); only a cap you set yourself counts as OK
+  - parallelism_caps   # default limits rise with updates (Claude Code 2.1.349: 20 -> 64 concurrent subagents; OpenCode 2.6.0: nesting 1 -> 2) or fall (Antigravity CLI 1.6.4: nesting 10 -> 5); only a cap you set yourself counts as OK
   - effort_or_thinking_defaults
   - run_goal_or_session_budgets
   - startup_mcp_plugins_skills
@@ -78,6 +78,7 @@ inventory_controls:
   - advisory_vs_enforced_caps   # is the cap enforced or only advice to the model (e.g. workflowSizeGuideline)? Only enforced caps count as OK
   - autonomy_keyword_and_workflow_triggers   # self-start triggers: ultracode keyword (default on), workflowKeywordTriggerEnabled, skipWorkflowUsageWarning; count sessions with such entries
   - desktop_app_idle_consumption   # does the desktop app consume without any task (processes, memories/background sampling)? cf. openai/codex#19662, #19732, #37445
+  - next_prompt_prediction   # predicting the next prompt costs another request with the full history per completed turn (Kimi Code on by default from 2.12.0, [prompt_prediction] enabled)
   - post_compaction_prefill_rebuild   # what is re-sent after a compact or a pause (skill texts since 2.1.304, cache TTL, idleCompaction; cf. #46829)
   - installed_version_per_surface_vs_changelog   # version PER surface (CLI, VS Code extension, desktop app drift apart) against the changelog: token-relevant bugs fixed there count as done, older version = DRIFT
   - startup_context_per_surface   # measure startup load per surface separately (desktop app much larger than CLI); count MCP servers/tools via /context, not via credential files
@@ -157,8 +158,8 @@ subagent_model_inheritance:
       check: "Model and reasoning effort can follow the parent. Verify agents.default_subagent_model and agents.default_subagent_reasoning_effort against the installed schema, role TOML and explicit spawns. Exclude inherited parent history in forks."
       source: https://learn.chatgpt.com/docs/agent-configuration/subagents
     cursor:
-      check: "Custom roles default to inherit. Check a specific model ID in the role model field. Assess built-ins and Cloud separately."
-      source: https://cursor.com/docs/context/subagents
+      check: "Now Grok Build (desktop app). Custom roles default to inherit. Check a specific model ID in the role model field. Assess built-ins and Cloud separately."
+      source: https://docs.grok.com/build/agents-window/subagents
     github-copilot-chat:
       check: "VS Code can reuse the chat model. Check model in the agent profile. For CLI inspect subagents.agents per name, inherit and modelPolicy separately."
       source: https://code.visualstudio.com/docs/agents/run/subagents
@@ -167,7 +168,7 @@ subagent_model_inheritance:
       check: "Custom helpers default to inherit. Check model per definition and effective overrides."
       source: https://geminicli.com/docs/core/subagents/
     antigravity:
-      check: "Custom agents may inherit the tier despite empty context. Check model for inherit, flash or pro on supporting surfaces."
+      check: "Custom agents may inherit the tier despite empty context. Check model for inherit, flash or pro on supporting surfaces. From CLI 1.6.2 other enabled Gemini models are possible with a personal Google account."
       source: https://antigravity.google/docs/subagents/
     grok:
       check: "Unmapped types can inherit. Compare [subagents.models] per type with roles and spawn arguments. Include general-purpose."
@@ -220,6 +221,7 @@ root_causes:
     - fork_subagents_full_history_resend   # fork inherits the whole conversation; status poll ~30 s (anthropics/claude-code#105981)
     - unprompted_subagent_swarm   # one prompt spawns dozens of subagents (#113513); background agent re-sends its report (#114367)
     - desktop_app_background_sampling   # desktop app/memories consume without any task (openai/codex#19662, #19732, #18699)
+    - next_prompt_prediction_requests   # predicting the next prompt re-sends the history after every completed turn (Kimi Code from 2.12.0)
     - self_continuation_after_background_tasks   # session keeps planning by itself after every background task (e.g. ultracode; Antigravity /btw, google-antigravity/antigravity-cli#2519)
     - default_subagent_limits_raised   # default subagent limits raised (Claude Code 2.1.349: 20 -> 64 concurrent; OpenCode 2.6.0: depth 1 -> 2); without your own cap more parallel consumption
   provider_side:
@@ -245,6 +247,7 @@ root_causes:
     - vendor_side_counting_not_locally_visible   # app chat, cloud, plan tier and the vendor's counting method are not visible locally
     - account_or_plan_tier_change_looks_like_drain   # account switch or smaller plan tier looks like higher consumption; report the tier (e.g. claude auth status)
     - shared_quota_pool_across_products   # chat app and coding agent share one quota (ChatGPT and Codex since December 2026); usage outside the agent looks like a drain locally
+    - temporary_quota_promotion_skews_comparison   # a temporary vendor promotion or reset changes the quota, not the consumption (Claude double quota 2026-12-21 to 2027-01-03; Codex Business fast mode at the standard rate until 2026-12-31)
     - vendor_usage_display_overcount   # the vendor's display counts too high (Claude Code /usage before 2.1.354 two to three times); comparisons across the fix version are skewed
 
 kimi_step_limits:
@@ -261,7 +264,7 @@ claude_desktop_own_provider:
   - From 20.12914.0 also list pending reminders in tasks, and plugins and hooks from marketplaces added in the Claude tab, which now mostly run in Code sessions too. Report extra consumption only with a measurement.
   - In every recommendation, state in plain language which sign-in it applies to, what is billed and who can apply it (users themselves for their own setup, the administrator for centrally managed settings).
   - https://claude.com/docs/third-party/claude-desktop/configuration.md
-  - https://claude.com/docs/cowork/claude-desktop-changelog.md
+  - https://claude.com/docs/cowork/changelog.md
 
 finding_details:
   applicability: Check the installation, interface, version, effective settings and actual usage. Preserve deliberate choices and exceptions.
@@ -459,14 +462,14 @@ known_provider_incidents:
     status: reported
   - date: "2026-11"
     tool: antigravity
-    pattern: custom_agents_4x_quota   # agy --agent consumes ~4x Gemini quota; weekly quota after the Nov 26 reset about 3.6x smaller
+    pattern: custom_agents_4x_quota   # agy --agent consumes ~4x Gemini quota; weekly quota after the Nov 26 reset about 3.6x smaller (user reports)
     refs: ["google-antigravity/antigravity-cli#1890", "discuss.ai.google.dev/t/206231", "discuss.ai.google.dev/t/206181"]
-    status: reported
+    status: "the higher rate for custom agents was intentional and, according to the vendor, has been reverted since 2026-11-30, no update needed; weekly quota still only reported"
   - date: "2026-12"
     tool: claude-code
     pattern: unprompted_subagent_swarm   # one ordinary prompt spawns 30-40 subagents (>60% of the weekly limit); background agent re-sends its finished report
     refs: ["anthropics/claude-code#113513", "anthropics/claude-code#114367", "anthropics/claude-code#119518"]
-    status: "#113513 closed as duplicate on 2026-12-05, #114367 and #119518 open (as of 2026-12-22)"
+    status: "#113513 closed as duplicate on 2026-12-05, #114367 and #119518 open (as of 2027-01-01)"
   - date: "2026-12"
     tool: antigravity
     pattern: post_reset_quota_drain_december   # 64% of weekly quota in ~20h after the Dec 1 reset; sudden exhaustion on v2.37.0
@@ -476,7 +479,7 @@ known_provider_incidents:
     tool: claude-code
     pattern: shell_first_large_outputs   # since 2.1.346 Opus 5.5 in auto mode reads whole files through the shell instead of the read and search tools; shell outputs 3-7x longer, context grows ~2.4x faster per call, session ends after 78 instead of 225 calls (report, VS Code on Windows). Follow-up reports from the command line, desktop app, Linux and macOS: step per surface and account between 2.1.345 and 2.1.353, 2.1.347 to 2.1.353 affected as well; identical commands return the same size, the model writes longer chained commands and prints more whole files. Log signature: auto_mode attachment with bashFirst=true; the field existed before without these effects. Not evidenced: what was changed
     refs: ["anthropics/claude-code#116934"]
-    status: "open, not confirmed by the vendor (as of 2026-12-22); changelog up to 2.1.355 names no fix; rollback named in the report: 2.1.339; measurement: tools/measure_claude_burn.py, countermeasures: known_countermeasures.shell_first"
+    status: "open, not confirmed by the vendor (as of 2027-01-01); changelog up to 2.1.358 names no fix, newer reports also name Opus 5.6; rollback named in the report: 2.1.339; measurement: tools/measure_claude_burn.py, countermeasures: known_countermeasures.shell_first"
   - date: "2026-12-08"
     tool: "cursor, grok"
     pattern: provider_slowdown_usage_spike   # Grok Bot: the same daily job with fewer searches took up to twice as long and cost +22 instead of +8 percentage points of weekly quota
@@ -486,7 +489,7 @@ known_provider_incidents:
     tool: codex
     pattern: config_override_flag_restricted   # from 0.175.0 -c/--config are deprecated and only allowed for legacy keys; guardrails set only that way may not apply (from 0.179.0 a warning per launch)
     refs: ["openai/codex release rust-v0.175.0", "openai/codex#65357", "openai/codex#68347"]
-    status: "effective from 0.175.0; check guardrails in ~/.codex/config.toml (tools/measure_codex_burn.py section 3); the 9 keys are unchanged in schema rust-v0.179.0"
+    status: "effective from 0.175.0; check guardrails in ~/.codex/config.toml (tools/measure_codex_burn.py section 3); the 9 keys are unchanged in schema rust-v0.180.0"
   - date: "2026-12-10"
     tool: antigravity
     pattern: byok_billing_across_account_switch   # a saved own API key keeps billing through the API after an account switch while the quota display stays at 100%
@@ -496,12 +499,12 @@ known_provider_incidents:
     tool: antigravity
     pattern: background_continue_loop   # /btw: when a command moves to the background, the CLI injects "Continue" endlessly
     refs: ["google-antigravity/antigravity-cli#2519"]
-    status: reported
+    status: "open (as of 2027-01-01); also reported for desktop app 2.43.1: 625 model calls in just over two hours without input"
   - date: "2026-12-14"
     tool: codex
-    pattern: shared_pool_and_model_launch_drain   # December: ChatGPT and Codex share one quota (Plus, Pro, Business; Chat and Work merged), plus the launch of GPT-6.3 Astra; reports: weekly quota empty within hours, weekly window restarted early, quota use per token like GPT-6.2 instead of the documented ~0.33x
-    refs: ["openai/codex#67784", "openai/codex#68137", "openai/codex#67942", "openai/codex#69340", "openai/codex#67899", "openai/codex#69453"]
-    status: "reported, not confirmed by OpenAI (as of 2026-12-22); shared pool per trade press, vendor text not found; measurement: tools/measure_codex_burn.py section 6 (QUOTA STEP, window overlap)"
+    pattern: shared_pool_and_model_launch_drain   # December: ChatGPT and Codex share one quota (Plus, Pro, Business; Chat and Work merged), plus the launch of GPT-6.3 Astra; reports: weekly quota empty within hours, weekly window restarted early, quota use per token like GPT-6.2 (matches the vendor rate card: same rate)
+    refs: ["openai/codex#67784", "openai/codex#68137", "openai/codex#67942", "openai/codex#69340", "openai/codex#67899", "openai/codex#69453", "help.openai.com/en/articles/20001625", "help.openai.com/en/articles/12642688", "help.openai.com/en/articles/20001498"]
+    status: "shared pool confirmed by OpenAI (from December), as is that a reset can restart the weekly window; faster consumption reported, not confirmed (as of 2027-01-01); measurement: tools/measure_codex_burn.py section 6 (QUOTA STEP, window overlap)"
   - date: "2026-12-15"
     tool: claude-code
     pattern: fixed_resend_and_idle_compaction_bugs   # fixed: 2.1.348 auto mode behind a gateway sent a message up to 13 times; 2.1.349 macOS with the lid closed re-sent the same long request at every wake (usage overnight); 2.1.353 idle compaction re-ran after every pause
@@ -536,7 +539,7 @@ known_provider_incidents:
     tool: claude-code
     pattern: parallel_agents_limits_faster   # limits reached much faster with parallel agents and subagents for the same work
     refs: ["anthropics/claude-code#116200"]
-    status: "reported, open, not confirmed by the vendor (as of 2026-12-22)"
+    status: "reported, open, not confirmed by the vendor (as of 2027-01-01)"
   - date: "2026-12-17"
     tool: claude-code
     pattern: headless_loop_context_growth   # unattended audit loop: history grows every round without a warning or cap, 458 M tokens
@@ -557,7 +560,42 @@ known_provider_incidents:
     pattern: idle_limit_drop   # 5-hour limit drops without any prompt (0.179.0)
     refs: ["openai/codex#69464"]
     status: reported
-  - date: "2026-12-22"
+  - date: "2026-12-21"
+    tool: claude-code
+    pattern: holiday_double_quota   # holiday promotion: the 5-hour and weekly quota go twice as far from 2026-12-21 to 2027-01-03 4 pm PT (Pro, Max, Ultra, Team, seat-based Enterprise), plus a one-time reset until 2026-12-24; not for the API and cloud providers
+    refs: ["support.claude.com/en/articles/19096155"]
+    status: "confirmed; after it ends the same work looks like double consumption, comparisons across the period are skewed (temporary_quota_promotion_skews_comparison)"
+  - date: "2026-12-23"
+    tool: codex
+    pattern: model_routing_mismatch   # selected models were reportedly served by gpt-5.6-luna according to the usage page, but charged at the rate of the selected model
+    refs: ["openai/codex#70228"]
+    status: "reported, not confirmed by OpenAI (as of 2027-01-01); compare Settings > Usage by model with your own selection"
+  - date: "2026-12-23"
+    tool: claude-code
+    pattern: cloud_compaction_keeps_old_history   # cloud session: after some automatic compactions requests were about three times as large as displayed, as if the old history was still sent
+    refs: ["anthropics/claude-code#120098"]
+    status: "reported, cause not confirmed according to the report (as of 2027-01-01)"
+  - date: "2026-12-27"
+    tool: codex
+    pattern: subagent_full_history_fork   # small helpers take over the full history and the model of the main session; reported: 5-hour limit empty in under 10 minutes
+    refs: ["openai/codex#71189"]
+    status: "reported (as of 2027-01-01); check fork_turns and agents.default_subagent_model (subagent_model_inheritance)"
+  - date: "2026-12-29"
+    tool: opencode
+    pattern: experimental_opt_outs_ignored   # v2.7.0: subagent_join, compaction_jobs and other flags are always on, your own false entries under experimental no longer apply; cache warming stays off by default
+    refs: ["anomalyco/opencode release v2.7.0", "opencode.ai/docs/config"]
+    status: "effective from v2.7.0; report leftover entries (guardrail_keys_vs_installed_version)"
+  - date: "2026-12-30"
+    tool: kimi-code
+    pattern: prompt_prediction_default_on   # from 2.12.0 predicting the next prompt is on by default in the terminal, desktop app and web UI; after completed turns it sends another request with the full history to the model (largely from cache where possible); off in kimi -p, ACP and VS Code
+    refs: ["MoonshotAI/kimi-code release 2.12.0", "MoonshotAI/kimi-code#7504"]
+    status: "effective from 2.12.0; turn off: [prompt_prediction] enabled = false in ~/.kimi-code/config.toml; extra consumption not measured"
+  - date: "2026-12-30"
+    tool: kimi-code
+    pattern: fixed_repeated_compaction   # fixed: 2.12.0 conversation compacted over and over when the model rejected its length; 2.10.2 endless retries near the context limit instead of compacting
+    refs: ["MoonshotAI/kimi-code release 2.10.2", "MoonshotAI/kimi-code release 2.12.0"]
+    status: "fixed; older installed version = DRIFT (installed_version_per_surface_vs_changelog)"
+  - date: "2027-01-01"
     tool: "github-copilot-chat, continue, aider"
     pattern: no_current_consumption_bug_reports_found
     refs: []
@@ -591,8 +629,8 @@ known_countermeasures:
           Check the version per surface (claude --version; in VS Code the
           version number of the extension). The step lies between 2.1.345
           and 2.1.353 depending on surface and account; an update alone does
-          not fix it (changelog up to 2.1.355 without a fix, as of
-          2026-12-22). Roll back to the last inconspicuous version from your
+          not fix it (changelog up to 2.1.358 without a fix, as of
+          2027-01-01). Roll back to the last inconspicuous version from your
           own measurement, not blindly to even older ones (the report names
           2.1.339): on the command line "claude install <version>", in VS
           Code via "Install Specific Version" of the extension. Pause
@@ -655,7 +693,7 @@ known_countermeasures:
     options:
       - codex: "~/.codex/config.toml: set model_auto_compact_token_limit below 80 % of the smallest window in use"
       - claude_code: "/autocompact per model or autoCompactWindow in ~/.claude/settings.json (from 100000); the environment variable CLAUDE_CODE_AUTO_COMPACT_WINDOW takes precedence"
-      - kimi_code: "~/.kimi-code/config.toml: lower [loop_control] compaction_trigger_ratio"
+      - kimi_code: "~/.kimi-code/config.toml: lower [loop_control] compaction_trigger_ratio; from 2.11.0 the environment variable KIMI_LOOP_COMPACTION_TRIGGER_RATIO takes precedence"
     acceptance: "New compactions in the measurement are below the limit you set, tokens per call go down."
 
 known_non_causes:

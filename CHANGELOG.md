@@ -4,6 +4,10 @@
 
 ## Deutsch
 
+### 01.01.2027
+
+- **[Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md#prompt_prediction)** – Seit Version 2.12.0 ist die Vorhersage der nächsten Eingabe in Terminal, Desktop-App und Weboberfläche voreingestellt. Nach abgeschlossenen Zügen kann dafür eine weitere Anfrage mit dem gesamten Verlauf an das Modell gehen. Mit `enabled = false` unter `[prompt_prediction]` lässt sie sich abschalten.
+
 ### 29.12.2026
 
 - [Claude Code](https://code.claude.com/docs/en/sub-agents), [Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents) und [OpenCode](https://opencode.ai/docs/agents/) können das Modell der Hauptsitzung für Unteragenten übernehmen. Eigene Modellvorgaben für Helfer begrenzen diese Übernahme. Seit Claude Code [2.1.251](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21251) haben ausdrückliche Zuweisungen Vorrang vor dem Helferstandard. Seit [2.1.257](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21257) lässt sich der Standard auch erzwingen.
@@ -24,6 +28,10 @@
 - **[Claude Code](https://code.claude.com/docs/en/env-vars)** – In einzelnen Messreihen hat sich die mittlere Länge der Shell-Ausgaben mehr als verdreifacht. Mit `bashOutputMaxChars` lässt sich der Standardwert von 30.000 Zeichen pro Bash-Ausgabe senken.
 
 ## English
+
+### 2027-01-01
+
+- **[Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md#prompt_prediction)** – Since version 2.12.0, predicting your next prompt is on by default in the terminal, desktop app and web UI. After completed turns, this can send another request with the full history to the model. Set `enabled = false` under `[prompt_prediction]` to turn it off.
 
 ### 2026-12-29
 
